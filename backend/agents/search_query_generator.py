@@ -1,8 +1,7 @@
-import asyncio
-from typing import List, Dict, Optional, Set
+from typing import Dict, List, Optional, Set
 from pydantic import BaseModel
-from schemas.schema import SubQuestion, SearchQuery
-from models.model import chat
+from models.model import get_chat, invoke_with_retry
+from schemas.schema import SearchQuery, SubQuestion
 
 
 class _RawSearchQuery(BaseModel):
@@ -12,11 +11,8 @@ class _RawSearchQuery(BaseModel):
 
 
 class SearchQueryBatch(BaseModel):
-    """
-    Container schema. Same reason as SubQuestionList -- binding directly to
-    _RawSearchQuery would constrain the LLM to returning exactly one query
-    for the entire batch instead of several per sub-question.
-    """
+    """Container schema so with_structured_output returns multiple queries across a batch."""
+
     queries: List[_RawSearchQuery]
 
 
@@ -24,7 +20,7 @@ SYSTEM_PROMPT = """You are an elite research information retrieval specialist. Y
 
 Your task is to generate diverse, high-precision search engine queries for EACH sub-question to surface academic papers, technical documentation, clinical studies, industry benchmarks, and authoritative analyses.
 
-For every sub-question, generate exactly 2 high-precision, complementary search query strings. Each query MUST explore a distinctly different angle.
+For every sub-question, generate at least 2 high-precision, complementary search query strings. Each query MUST explore a distinctly different angle.
 
 Angle Selection by Intent:
 - explanation: mechanistic/underlying science, practical real-world implementation, official clinical/technical guidelines
@@ -34,7 +30,7 @@ Angle Selection by Intent:
 - causal: direct causal pathway/mechanism, compounding or mitigating factors, boundary conditions
 
 Query Construction Rules:
-1. Keyword Precision: Formulate concise, high-signal search queries that real domain experts, researchers, and technical investigators use (incorporating terms like "mechanism", "pharmacology", "clinical trial", "case study", "benchmark", "trade-offs", "statistics", "analysis").
+1. Keyword Precision: Formulate concise, high-signal search queries that real domain experts, researchers, and technical investigators use.
 2. Specificity: Include relevant technical terms, scientific designations, or industry standards rather than vague phrasing.
 3. Every sub_question_id provided MUST receive at least 2 queries. Do not skip any.
 4. Avoid verbatim repetition of the sub-question text.
@@ -46,25 +42,12 @@ USER_PROMPT_TEMPLATE = """Generate search queries for the following sub-question
 {sub_questions_block}
 """
 
-RESEARCH_CONTEXT_TEMPLATE = """
-Additional context for this round of searching:
-
-The following search strings have ALREADY been used in previous rounds.
-Do NOT generate any query that is identical or near-identical to these:
-{excluded_queries_block}
-
-The reflection agent identified these gaps and suggested these search angles.
-Prioritize generating queries that target these specific angles:
-{suggested_angles_block}
-"""
-
 
 def _build_sub_questions_block(sub_questions: List[SubQuestion]) -> str:
-    blocks = [
+    return "\n\n".join(
         f"[{sq.id}] intent: {sq.parent_intent}\nText: {sq.text}"
         for sq in sub_questions
-    ]
-    return "\n\n".join(blocks)
+    )
 
 
 async def _call_llm_for_search_queries(
@@ -75,65 +58,73 @@ async def _call_llm_for_search_queries(
     sub_questions_block = _build_sub_questions_block(sub_questions)
     user_prompt = USER_PROMPT_TEMPLATE.format(sub_questions_block=sub_questions_block)
 
-    # On round 2+, append re-search context to the prompt
-    if suggested_angles or exclude_queries:
-        angles_block = "\n".join(
-            f"  [{sq_id}] {', '.join(angles)}"
-            for sq_id, angles in (suggested_angles or {}).items()
-            if angles
-        ) or "  (none)"
+    angles_lines = [
+        f"  [{sq_id}] {', '.join(angles)}"
+        for sq_id, angles in (suggested_angles or {}).items()
+        if angles
+    ]
+    excluded_lines = [f"  - {q}" for q in sorted(exclude_queries or set()) if q]
 
-        excluded_block = "\n".join(
-            f"  - {q}" for q in sorted(exclude_queries or set())
-        ) or "  (none)"
-
-        user_prompt += RESEARCH_CONTEXT_TEMPLATE.format(
-            excluded_queries_block=excluded_block,
-            suggested_angles_block=angles_block,
+    extra_sections: List[str] = []
+    if excluded_lines:
+        extra_sections.append(
+            "The following search strings have ALREADY been used in previous rounds.\n"
+            "Do NOT generate any query that is identical or near-identical to these:\n"
+            + "\n".join(excluded_lines)
         )
+    if angles_lines:
+        extra_sections.append(
+            "The reflection agent identified these gaps and suggested these search angles.\n"
+            "Prioritize generating queries that target these specific angles:\n"
+            + "\n".join(angles_lines)
+        )
+    if extra_sections:
+        user_prompt += "\nAdditional context for this round of searching:\n\n" + "\n\n".join(extra_sections) + "\n"
 
-    for attempt in range(5):
-        try:
-            result = await chat.with_structured_output(SearchQueryBatch).ainvoke(
+    try:
+        result = await invoke_with_retry(
+            lambda: get_chat().with_structured_output(SearchQueryBatch).ainvoke(
                 [
                     ("system", SYSTEM_PROMPT),
                     ("user", user_prompt),
                 ]
-            )
-            return result.queries
-        except Exception as e:
-            print(f"[search_query_generator] LLM call failed (attempt {attempt+1}/5): {e}")
-            if attempt < 4:
-                await asyncio.sleep(2 ** attempt)
-            else:
-                return []
-    
-    return []
+            ),
+            label="search_query_generator",
+        )
+        return result.queries
+    except Exception:
+        return []
 
 
 def _coverage_check_and_fill(
     sub_questions: List[SubQuestion],
     raw_queries: List[_RawSearchQuery],
+    suggested_angles: Optional[Dict[str, List[str]]] = None,
+    exclude_queries: Optional[Set[str]] = None,
 ) -> List[_RawSearchQuery]:
-    """
-    Ensures every sub_question_id has at least one query. If the LLM dropped
-    a sub-question entirely, fill it with a single fallback query built
-    directly from the sub-question's own text -- no extra LLM call.
-    """
+    """Ensure every sub_question_id has at least one non-excluded query."""
+    excluded_norm = {" ".join(q.split()).casefold() for q in (exclude_queries or set()) if q}
     covered_ids = {q.sub_question_id for q in raw_queries}
     filled = list(raw_queries)
 
     for sq in sub_questions:
-        if sq.id not in covered_ids:
-            filled.append(
-                _RawSearchQuery(
-                    sub_question_id=sq.id,
-                    query_string=sq.text,
-                    angle="fallback",
-                )
+        if sq.id in covered_ids:
+            continue
+        angles = (suggested_angles or {}).get(sq.id) or []
+        candidate = sq.text
+        if " ".join(candidate.split()).casefold() in excluded_norm:
+            angle_hint = angles[0] if angles else "empirical evidence analysis"
+            candidate = f"{sq.text} {angle_hint}"
+        filled.append(
+            _RawSearchQuery(
+                sub_question_id=sq.id,
+                query_string=candidate,
+                angle="fallback",
             )
+        )
 
     return filled
+
 
 async def generate_search_queries(
     sub_questions: List[SubQuestion],
@@ -141,24 +132,48 @@ async def generate_search_queries(
     suggested_angles: Optional[Dict[str, List[str]]] = None,
     exclude_queries: Optional[Set[str]] = None,
 ) -> List[SearchQuery]:
-    """
-    Main entry point. Takes the full list of sub-questions and returns a
-    flat list of SearchQuery objects, generated via a single batched LLM call.
+    """Generate deduplicated, non-excluded SearchQuery items per SubQuestion."""
+    if not sub_questions:
+        return []
 
-    On round 2+, suggested_angles and exclude_queries guide the LLM to
-    generate new queries targeting identified gaps while avoiding repeats.
-    """
+    valid_ids = {sq.id for sq in sub_questions}
+    excluded_norm = {" ".join(q.split()).casefold() for q in (exclude_queries or set()) if q}
+
     raw_queries = await _call_llm_for_search_queries(
         sub_questions,
         suggested_angles=suggested_angles,
         exclude_queries=exclude_queries,
     )
-    raw_queries = _coverage_check_and_fill(sub_questions, raw_queries)
 
-    # Group raw queries by sub_question_id, preserving the input sub_questions
-    # order (i.e. priority order) rather than whatever order the LLM emitted them in.
-    grouped: Dict[str, List[_RawSearchQuery]] = {sq.id: [] for sq in sub_questions}
+    filtered_raw: List[_RawSearchQuery] = []
+    seen_batch: Set[str] = set()
     for item in raw_queries:
+        if item.sub_question_id not in valid_ids:
+            continue
+        q_str = " ".join((item.query_string or "").split())
+        if not q_str:
+            continue
+        norm = q_str.casefold()
+        if norm in excluded_norm or norm in seen_batch:
+            continue
+        seen_batch.add(norm)
+        filtered_raw.append(
+            _RawSearchQuery(
+                sub_question_id=item.sub_question_id,
+                query_string=q_str,
+                angle=(item.angle or "overview").strip(),
+            )
+        )
+
+    filtered_raw = _coverage_check_and_fill(
+        sub_questions,
+        filtered_raw,
+        suggested_angles=suggested_angles,
+        exclude_queries=exclude_queries,
+    )
+
+    grouped: Dict[str, List[_RawSearchQuery]] = {sq.id: [] for sq in sub_questions}
+    for item in filtered_raw:
         grouped.setdefault(item.sub_question_id, []).append(item)
 
     search_queries: List[SearchQuery] = []

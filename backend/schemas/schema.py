@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field
-from typing import List, Literal
+from typing import Literal
 
 class QuerySynthesis(BaseModel):
     original_query: str
@@ -31,7 +31,7 @@ class SubQuestion(BaseModel):
     parent_entities: list[str] = Field(default_factory=list)
 
 class SearchQuery(BaseModel):
-    id: str                                          # e.g. "sq_1_q1"
+    id: str                                          # e.g. "sq_1_r1_q1"
     sub_question_id: str                             # FK back to its SubQuestion
     query_string: str
     angle: str
@@ -57,7 +57,7 @@ class SubQuestionVerdict(BaseModel):
     sub_question_id: str
     verdict: Literal["sufficient", "needs_more"]
     gap: str                                        # what's missing (empty if sufficient)
-    suggested_angles: list[str] = []                # new search angles to try (empty if sufficient)
+    suggested_angles: list[str] = Field(default_factory=list)  # new search angles to try (empty if sufficient)
 
 
 class ResearchRecord(BaseModel):

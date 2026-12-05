@@ -1,18 +1,10 @@
-import asyncio
 from typing import Optional
-from models.model import chat
+from models.model import get_chat, invoke_with_retry
 from schemas.schema import QuerySynthesis
 
-
-async def synthesize_query(query: str) -> Optional[QuerySynthesis]:
-
-    prompt = f"""
-You are an expert research query analyst.
+SYSTEM_PROMPT = """You are an expert research query analyst.
 
 Your task is to analyze the user's query and extract structured information.
-
-User Query:
-{query}
 
 Extract:
 
@@ -24,6 +16,9 @@ Extract:
    - Examples:
      - explanation
      - comparison
+     - evaluation
+     - trend_analysis
+     - causal
      - analysis
      - recommendation
      - factual_lookup
@@ -66,30 +61,26 @@ Extract:
 Return only the structured output matching the provided schema.
 """
 
-    for attempt in range(5):
-        try:
-            result = await chat.with_structured_output(QuerySynthesis).ainvoke(
+
+async def synthesize_query(query: str) -> Optional[QuerySynthesis]:
+    if not isinstance(query, str) or not query.strip():
+        raise ValueError("Research query must be a non-empty string.")
+
+    clean_query = query.strip()
+    user_prompt = f"User Query:\n{clean_query}"
+
+    try:
+        result = await invoke_with_retry(
+            lambda: get_chat().with_structured_output(QuerySynthesis).ainvoke(
                 [
-                    ("system", prompt),
-                    ("user", "start extracting structured output.")
+                    ("system", SYSTEM_PROMPT),
+                    ("user", user_prompt),
                 ]
-            )
-            return result
-        except Exception as e:
-            print(f"[query_synthesizer] LLM call failed (attempt {attempt+1}/5): {e}")
-            if attempt < 4:
-                await asyncio.sleep(2 ** attempt)
-            else:
-                return None
-
-    return None
-
-
-if __name__ == "__main__":
-    import asyncio as _asyncio
-
-    async def _test():
-        result = await synthesize_query("why does gradient descent zig-zag?")
-        print(result)
-
-    _asyncio.run(_test())
+            ),
+            label="query_synthesizer",
+        )
+        if result is not None:
+            result.original_query = clean_query
+        return result
+    except Exception:
+        return None

@@ -1,64 +1,48 @@
-import asyncio
-from typing import List
+from typing import Dict, List
 from pydantic import BaseModel
-from schemas.schema import SubQuestionVerdict
-from models.model import chat
 from agents.knowledge_store import KnowledgeStore
+from models.model import get_chat, invoke_with_retry
+from schemas.schema import SubQuestionVerdict
 
 
 class VerdictBatch(BaseModel):
-    """
-    Container schema for structured output. Same pattern as SubQuestionList
-    and SearchQueryBatch — binding to the list container rather than a single
-    verdict so the LLM returns one verdict per sub-question.
-    """
+    """Container schema so with_structured_output returns a verdict per sub-question."""
+
     verdicts: List[SubQuestionVerdict]
 
 
-SYSTEM_PROMPT = """You are a rigorous research evaluator and scientific auditor. You will be given a set of sub-questions alongside the accumulated evidence claims for each.
+SYSTEM_PROMPT = """You are a research quality auditor. Given a list of sub-questions and the evidence claims collected for each so far, judge whether each sub-question has sufficient evidence to write a thorough, balanced, well-cited report section.
 
-Your job is to rigorously determine whether the evidence collected is genuinely SUFFICIENT to produce an exhaustive, authoritative, and deep analysis, or whether MORE targeted searching is required.
-
-Evaluation Criteria:
-- "sufficient":
-  Mark "sufficient" if:
-  1. The sub-question has at least 3 substantive, concrete evidence claims from 2 or more distinct sources.
-  2. Key factual aspects, mechanisms, or findings are adequately represented to write an informative section.
-
-- "needs_more":
-  Mark "needs_more" ONLY if:
-  1. Severe factual void (fewer than 3 claims or only 1 single source).
-  2. All claims are purely superficial definitions with no practical or empirical substance.
-
-Guidance for "needs_more":
-- "gap": Clearly describe the exact missing evidence, data point, or mechanism.
-- "suggested_angles": Provide 2 to 4 highly specific, targeted search angles (e.g., using technical terminology, specific studies, industry reports, or comparative metrics) to directly resolve the gap.
-
-Rules:
-- Be rigorous: Do not prematurely mark sub-questions as "sufficient" if only basic definitions or promotional summaries have been found.
-- Every sub_question_id must appear in your output. Do not skip any.
+Rules for judging each sub-question:
+- "sufficient": There are enough specific, substantive claims (typically 3+ concrete claims from 2 or more distinct sources) covering the core of the sub-question without obvious blind spots.
+- "needs_more": Evidence is empty, thin (< 3 claims), comes from only 1 source, lacks specific numbers/mechanisms/examples where expected, or clearly misses an aspect of the sub-question.
+- Be honest and conservative. Marking something "needs_more" triggers a targeted follow-up search round; marking it "sufficient" prematurely locks in a weak report section.
+- When verdict is "needs_more":
+  - Fill `gap` with a concise, specific description of what's still missing.
+  - Fill `suggested_angles` with 1-2 specific search angles or query directions to try next.
+- When verdict is "sufficient":
+  - Set `gap` to "" and `suggested_angles` to [].
+- Return exactly one verdict for EVERY sub_question_id provided. Do not skip any.
 """
 
-USER_PROMPT_TEMPLATE = """Evaluate the evidence coverage for each sub-question below.
+USER_PROMPT_TEMPLATE = """Evaluate evidence coverage for each sub-question below:
 
 {coverage_block}
 """
 
 
 def _build_coverage_block(store: KnowledgeStore) -> str:
-    """
-    Builds the prompt block that shows each sub-question and its collected
-    evidence to the reflection LLM.
-    """
-    blocks = []
+    """Build the coverage summary showing unique source counts, URLs, and claims."""
+    blocks: List[str] = []
     for sq in store.sub_questions:
         evidence_text = store.evidence_summary_for(sq.id)
         count = store.evidence_count(sq.id)
+        unique_sources = store.unique_sources_count(sq.id)
         queries_used = len(store.queries_for(sq.id))
 
         blocks.append(
             f"[{sq.id}] Sub-question: {sq.text}\n"
-            f"Queries used so far: {queries_used}\n"
+            f"Queries used so far: {queries_used} | Unique sources: {unique_sources}\n"
             f"Evidence claims ({count}):\n"
             f"{evidence_text}"
         )
@@ -67,34 +51,57 @@ def _build_coverage_block(store: KnowledgeStore) -> str:
 
 
 async def reflect(store: KnowledgeStore) -> List[SubQuestionVerdict]:
-    """
-    Main entry point. Takes the knowledge store and returns a verdict
-    per sub-question via a single batched LLM call.
-    """
+    """Evaluate KnowledgeStore coverage and return one validated verdict per sub-question."""
+    if not store.sub_questions:
+        return []
+
     coverage_block = _build_coverage_block(store)
     user_prompt = USER_PROMPT_TEMPLATE.format(coverage_block=coverage_block)
 
-    for attempt in range(5):
-        try:
-            result = await chat.with_structured_output(VerdictBatch).ainvoke(
+    raw_verdicts: List[SubQuestionVerdict] = []
+    try:
+        result = await invoke_with_retry(
+            lambda: get_chat().with_structured_output(VerdictBatch).ainvoke(
                 [
                     ("system", SYSTEM_PROMPT),
                     ("user", user_prompt),
                 ]
-            )
-            return result.verdicts
-        except Exception as e:
-            print(f"[reflection] LLM call failed (attempt {attempt+1}/5): {e}")
-            if attempt < 4:
-                await asyncio.sleep(2 ** attempt)
-    
-    # Fallback on failure: mark everything as sufficient to avoid infinite loops
-    return [
-        SubQuestionVerdict(
-            sub_question_id=sq.id,
-            verdict="sufficient",
-            gap="",
-            suggested_angles=[],
+            ),
+            label="reflection",
         )
-        for sq in store.sub_questions
-    ]
+        raw_verdicts = result.verdicts
+    except Exception:
+        return [
+            SubQuestionVerdict(
+                sub_question_id=sq.id,
+                verdict="sufficient",
+                gap="",
+                suggested_angles=[],
+            )
+            for sq in store.sub_questions
+        ]
+
+    valid_ids = {sq.id for sq in store.sub_questions}
+    by_id: Dict[str, SubQuestionVerdict] = {}
+    for v in raw_verdicts:
+        if v.sub_question_id not in valid_ids:
+            continue
+        existing = by_id.get(v.sub_question_id)
+        if existing is None or (existing.verdict == "sufficient" and v.verdict == "needs_more"):
+            by_id[v.sub_question_id] = v
+
+    normalized: List[SubQuestionVerdict] = []
+    for sq in store.sub_questions:
+        if sq.id in by_id:
+            normalized.append(by_id[sq.id])
+        else:
+            has_any = store.evidence_count(sq.id) > 0
+            normalized.append(
+                SubQuestionVerdict(
+                    sub_question_id=sq.id,
+                    verdict="sufficient" if has_any else "needs_more",
+                    gap="" if has_any else "No evidence collected for this sub-question.",
+                    suggested_angles=[] if has_any else [sq.text],
+                )
+            )
+    return normalized

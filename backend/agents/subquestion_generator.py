@@ -1,19 +1,19 @@
-import asyncio
 from typing import List
-from models.model import chat
 from pydantic import BaseModel
+from models.model import get_chat, invoke_with_retry
 from schemas.schema import QuerySynthesis, SubQuestion
+
+MAX_SUB_QUESTIONS = 6
+
 
 class _RawSubQuestion(BaseModel):
     text: str
     priority: int
 
+
 class SubQuestionList(BaseModel):
-    """
-    Container schema. with_structured_output needs a schema that actually
-    describes a LIST -- binding directly to _RawSubQuestion constrains the
-    LLM to returning exactly one object, no matter what the prompt asks for.
-    """
+    """Container schema so with_structured_output returns a list of sub-questions."""
+
     sub_questions: List[_RawSubQuestion]
 
 
@@ -30,31 +30,15 @@ Rules:
 - Each sub-question should be answerable through its own independent search
   - avoid sub-questions that depend on the answer to another sub-question
   first, unless the dependency is unavoidable.
-- Order sub-questions by research priority: foundational/prerequisite facets
-  first, narrower or derived facets later.
+- Assign an integer priority where 1 is highest/foundational priority and larger
+  numbers are narrower or derived facets.
 - Produce as many sub-questions as the objective genuinely requires -
-  typically 2 to 4. Do not pad the list to hit a target count, and do not
-  force decomposition where a facet doesn't naturally exist.
+  typically 2 to 4 (at most 6). Do not pad the list to hit a target count, and
+  do not force decomposition where a facet doesn't naturally exist.
 - Do not answer, explain, or add information. Only generate questions.
 - Do NOT generate a sub-question that asks how the other facets relate to,
-  influence, shape, or impact one another (e.g., "how have X and Y affected
-  Z", "what is the relationship between A and B", "how do these factors
-  shape the current state of..."). Synthesizing connections across facets
-  is the job of the final report, not a research sub-question. If a
-  candidate sub-question's main verb is "impacted", "shaped", "influenced",
-  "affected", or similar, and its object is the conclusion of other facets
-  rather than a new fact to look up, drop it.
-  
-Example of what NOT to produce (synthesis disguised as research):
-  "How have past trade deals and historical tensions impacted the current
-  state of India-USA relations?"
-  -- this depends on the answers to the other sub-questions and doesn't
-  introduce a new fact to search for. Do not generate sub-questions like this.
-
-Example of what a genuine, independent facet looks like:
-  "What are the primary economic sectors involved in the trade relationship
-  between India and the USA?"
-  -- this is answerable on its own, with its own dedicated search.
+  influence, shape, or impact one another. Synthesizing connections across
+  facets is the job of the final report, not a research sub-question.
 """
 
 USER_PROMPT_TEMPLATE = """Objective: {objective}
@@ -77,48 +61,49 @@ or the closest match if intent doesn't appear here):
   it doesn't hold
 """
 
-async def _call_llm_for_decomposition(synthesis: QuerySynthesis) -> List[_RawSubQuestion]:
-    """
-    Calls the LLM to decompose a multi-question objective into sub-questions.
 
-    Uses LangChain's with_structured_output, bound to SubQuestionList (a
-    container schema) rather than _RawSubQuestion directly -- binding to the
-    bare item schema would constrain the model to returning exactly one
-    sub-question regardless of how many the objective actually needs.
-    """
+async def _call_llm_for_decomposition(synthesis: QuerySynthesis) -> List[_RawSubQuestion]:
     user_prompt = USER_PROMPT_TEMPLATE.format(
         objective=synthesis.objective,
         intent=synthesis.intent,
         entities=", ".join(synthesis.entities) if synthesis.entities else "none provided",
     )
-
-    for attempt in range(5):
-        try:
-            result = await chat.with_structured_output(SubQuestionList).ainvoke(
+    try:
+        result = await invoke_with_retry(
+            lambda: get_chat().with_structured_output(SubQuestionList).ainvoke(
                 [
                     ("system", SYSTEM_PROMPT),
                     ("user", user_prompt),
                 ]
-            )
-            return result.sub_questions
-        except Exception as e:
-            print(f"[subquestion_generator] LLM call failed (attempt {attempt+1}/5): {e}")
-            if attempt < 4:
-                await asyncio.sleep(2 ** attempt)
-            else:
-                return []
-    
-    return []
+            ),
+            label="subquestion_generator",
+        )
+        return result.sub_questions
+    except Exception:
+        return []
+
 
 async def generate_sub_questions(synthesis: QuerySynthesis) -> list[SubQuestion]:
-    """
-    Main entry point. Branches on synthesis.query_architecture.
-    """
-    raw_items = []
+    """Decompose a QuerySynthesis into bounded, deduplicated SubQuestion items."""
+    raw_items: List[_RawSubQuestion] = []
     if synthesis.query_architecture != "single_question":
         raw_items = await _call_llm_for_decomposition(synthesis)
 
-    if not raw_items:
+    cleaned: List[_RawSubQuestion] = []
+    seen_texts: set[str] = set()
+    for item in sorted(raw_items, key=lambda x: x.priority):
+        text = " ".join((item.text or "").split())
+        if not text:
+            continue
+        key = text.casefold()
+        if key in seen_texts:
+            continue
+        seen_texts.add(key)
+        cleaned.append(_RawSubQuestion(text=text, priority=item.priority))
+        if len(cleaned) >= MAX_SUB_QUESTIONS:
+            break
+
+    if not cleaned:
         return [
             SubQuestion(
                 id="sq_1",
@@ -129,7 +114,6 @@ async def generate_sub_questions(synthesis: QuerySynthesis) -> list[SubQuestion]
             )
         ]
 
-    ordered = sorted(raw_items, key=lambda x: x.priority)
     return [
         SubQuestion(
             id=f"sq_{i + 1}",
@@ -138,5 +122,5 @@ async def generate_sub_questions(synthesis: QuerySynthesis) -> list[SubQuestion]
             parent_intent=synthesis.intent,
             parent_entities=synthesis.entities,
         )
-        for i, item in enumerate(ordered)
+        for i, item in enumerate(cleaned)
     ]

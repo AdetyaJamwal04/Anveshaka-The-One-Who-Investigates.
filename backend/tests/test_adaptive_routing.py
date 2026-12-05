@@ -43,3 +43,50 @@ def test_deep_track_iterates_when_gaps_exist():
     }
     
     assert should_continue(state) == "generate_queries"
+
+
+def test_stops_when_round_exceeds_max_rounds(monkeypatch):
+    monkeypatch.setenv("MAX_ROUNDS", "2")
+    state = {
+        "round_num": 3,
+        "verdicts": [SubQuestionVerdict(sub_question_id="sq_1", verdict="needs_more", gap="x", suggested_angles=[])],
+    }
+    assert should_continue(state) == "report"
+
+
+def test_stops_when_all_sufficient(monkeypatch):
+    monkeypatch.setenv("MAX_ROUNDS", "3")
+    state = {
+        "round_num": 1,
+        "verdicts": [SubQuestionVerdict(sub_question_id="sq_1", verdict="sufficient", gap="", suggested_angles=[])],
+    }
+    assert should_continue(state) == "report"
+
+
+def test_single_question_moderate_scope_continues_when_needs_more(monkeypatch):
+    monkeypatch.setenv("MAX_ROUNDS", "2")
+    synthesis = QuerySynthesis(
+        original_query="How does CRISPR work?",
+        intent="explanation",
+        objective="Explain CRISPR mechanism",
+        query_architecture="single_question",
+        scope="moderate",
+        entities=["CRISPR"],
+        ambiguity=False,
+        ambiguity_reason="",
+    )
+    state = {
+        "synthesis": synthesis,
+        "round_num": 1,
+        "verdicts": [SubQuestionVerdict(sub_question_id="sq_1", verdict="needs_more", gap="clinical trials", suggested_angles=[])],
+    }
+    assert should_continue(state) == "generate_queries"
+
+
+def test_invalid_max_rounds_env_uses_safe_default(monkeypatch):
+    monkeypatch.setenv("MAX_ROUNDS", "invalid_int")
+    state = {
+        "round_num": 2,
+        "verdicts": [SubQuestionVerdict(sub_question_id="sq_1", verdict="needs_more", gap="x", suggested_angles=[])],
+    }
+    assert should_continue(state) == "generate_queries"

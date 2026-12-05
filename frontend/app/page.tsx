@@ -2,341 +2,345 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { ArrowRight, ArrowUpRight, BookOpen, Search } from "lucide-react";
 import Navbar from "@/components/Navbar";
 import { listReports } from "@/lib/api";
+import { formatReportDate, formatReportTitle } from "@/lib/format";
 import type { ReportSummary } from "@/lib/types";
-import {
-  Compass,
-  ArrowRight,
-  Search,
-  Cpu,
-  RefreshCw,
-  FileCheck2,
-  ShieldCheck,
-  ArrowUpRight,
-} from "lucide-react";
-import { useRouter } from "next/navigation";
+
+const SAMPLE_PROMPTS = [
+  "GLP-1 vs SGLT2 inhibitors clinical efficacy",
+  "Sodium-ion vs LFP batteries for grid storage",
+  "Algorithmic trading and equity market liquidity",
+];
+
+const CALM_FLOW_STEPS = [
+  { label: "Understanding", state: "completed" as const },
+  { label: "Searching", state: "completed" as const },
+  { label: "Verifying", state: "active" as const },
+  { label: "Writing", state: "pending" as const },
+];
 
 export default function LandingPage() {
   const router = useRouter();
   const [inquiry, setInquiry] = useState("");
+  const [validationError, setValidationError] = useState<string | null>(null);
   const [recentReports, setRecentReports] = useState<ReportSummary[]>([]);
+  const [totalReportsCount, setTotalReportsCount] = useState(0);
 
   useEffect(() => {
-    async function loadRecent() {
-      try {
-        const data = await listReports();
-        setRecentReports((data || []).slice(0, 3));
-      } catch {
-        // Silently handle if offline
-      }
-    }
-    loadRecent();
+    let active = true;
+    listReports()
+      .then((data) => {
+        if (!active) return;
+        setTotalReportsCount(data.length);
+        setRecentReports(data.slice(0, 2));
+      })
+      .catch(() => {
+        // Silently ignore when backend is offline on landing
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const handleLaunch = (e: React.FormEvent) => {
     e.preventDefault();
-    if (inquiry.trim()) {
-      router.push(`/research?q=${encodeURIComponent(inquiry.trim())}`);
-    } else {
+    const trimmed = inquiry.trim();
+    if (!trimmed) {
       router.push("/research");
+      return;
     }
+    if (trimmed.length < 5) {
+      setValidationError("Please enter at least 5 characters.");
+      return;
+    }
+    if (trimmed.length > 1000) {
+      setValidationError("Please keep your question under 1000 characters.");
+      return;
+    }
+    setValidationError(null);
+    router.push(`/research?q=${encodeURIComponent(trimmed)}`);
   };
 
-  const PIPELINE_NODES = [
-    {
-      id: "01",
-      name: "Query Synthesizer",
-      stage: "Synthesize",
-      role: "Classifies research intent (comparative, causal, trend) and architecture.",
-    },
-    {
-      id: "02",
-      name: "Sub-question Generator",
-      stage: "Decompose",
-      role: "Decomposes complex objectives into independent investigative facets.",
-    },
-    {
-      id: "03",
-      name: "Search Query Generator",
-      stage: "Formulate",
-      role: "Engineers diverse, high-precision technical queries per sub-question.",
-    },
-    {
-      id: "04",
-      name: "Search Executor",
-      stage: "Execute",
-      role: "Runs concurrent web search via Tavily and filters out low-signal artifacts.",
-    },
-    {
-      id: "05",
-      name: "Content Processor",
-      stage: "Extract",
-      role: "Distills dense, factual evidence claims attributed strictly to source URLs.",
-    },
-    {
-      id: "06",
-      name: "Knowledge Store",
-      stage: "Accumulate",
-      role: "Maintains structured in-memory evidence state across multiple rounds.",
-    },
-    {
-      id: "07",
-      name: "Reflection Auditor",
-      stage: "Reflect",
-      role: "Assesses factual voids, evaluates source diversity, and pivots queries.",
-    },
-    {
-      id: "08",
-      name: "Report Synthesizer",
-      stage: "Synthesize",
-      role: "Synthesizes multi-paragraph analysis with exhaustive inline citations.",
-    },
-  ];
+  const featuredReport = recentReports[0];
+  const secondaryReport = recentReports[1];
 
   return (
     <div className="flex flex-col min-h-screen bg-background text-foreground">
       <Navbar />
 
-      {/* ── Editorial Hero ───────────────────────────────── */}
-      <section className="px-4 sm:px-6 lg:px-8 pt-16 sm:pt-24 pb-16 max-w-5xl mx-auto w-full text-center">
-        {/* Sanskrit Designation Badge */}
-        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-border bg-surface text-xs font-mono text-text-secondary mb-6 shadow-xs">
-          <span className="h-1.5 w-1.5 rounded-full bg-accent" />
-          <span>अन्वेषक · Autonomous Research Intelligence</span>
-        </div>
+      <main className="flex-1">
+        {/* Hero & Prism Search Capsule */}
+        <section className="px-4 sm:px-6 lg:px-8 pt-12 sm:pt-18 pb-12 max-w-4xl mx-auto text-center animate-glass-in">
+          <h1 className="font-serif font-normal text-4xl sm:text-5xl lg:text-[3.5rem] tracking-[-0.02em] text-text-primary leading-[1.08]">
+            Explore ideas with precision
+          </h1>
 
-        <h1 className="text-4xl sm:text-6xl font-bold tracking-tight text-text-primary leading-[1.15] max-w-4xl mx-auto">
-          Autonomous Investigation.
-          <br />
-          <span className="text-accent">Verified Evidence.</span> Cited Dossiers.
-        </h1>
+          <p className="mt-4 text-sm sm:text-base text-text-secondary max-w-xl mx-auto leading-relaxed">
+            Ask a complex question and receive a calm, source-backed briefing built from cross-checked evidence.
+          </p>
 
-        <p className="mt-6 text-base sm:text-lg text-text-secondary max-w-2xl mx-auto leading-relaxed">
-          Anveshaka operates an iterative multi-round LangGraph state machine that decomposes inquiries, verifies empirical evidence across sources, audits factual voids, and synthesizes exhaustive, cited research reports.
-        </p>
-
-        {/* Direct Investigation Launch Bar */}
-        <div className="mt-10 max-w-2xl mx-auto">
-          <form
-            onSubmit={handleLaunch}
-            className="flex items-center gap-2 rounded-xl border border-border bg-surface p-2 shadow-xs focus-within:border-accent focus-within:ring-1 focus-within:ring-accent transition-all"
-          >
-            <div className="pl-3 text-text-muted">
-              <Search className="h-4 w-4" />
-            </div>
-            <input
-              type="text"
-              value={inquiry}
-              onChange={(e) => setInquiry(e.target.value)}
-              placeholder="Enter a research topic, comparative matrix, or empirical question..."
-              className="flex-1 bg-transparent px-2 py-2 text-sm text-text-primary placeholder:text-text-muted outline-none"
-            />
-            <button
-              type="submit"
-              className="inline-flex items-center gap-1 px-4 py-2.5 rounded-lg bg-accent text-white text-xs font-semibold hover:bg-accent-hover transition-colors shrink-0 shadow-xs"
+          <div className="mt-8 max-w-2xl mx-auto">
+            <form
+              onSubmit={handleLaunch}
+              className="glass-bubble glass-prism glass-prism-halo rounded-full p-2 flex items-center gap-2 focus-within:ring-2 focus-within:ring-accent/35"
             >
-              <span>Investigate</span>
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
-          </form>
-
-          {/* Quick topics */}
-          <div className="mt-3 flex items-center justify-center gap-2 flex-wrap text-xs text-text-muted">
-            <span className="font-mono text-[11px]">Inquiries:</span>
-            {[
-              "GLP-1 vs SGLT2 inhibitors clinical efficacy",
-              "Algorithmic trading and market liquidity risks",
-              "Sodium-ion vs LFP batteries for grid storage",
-            ].map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => {
-                  setInquiry(t);
-                  router.push(`/research?q=${encodeURIComponent(t)}`);
+              <span className="pl-3.5 text-text-muted shrink-0">
+                <Search className="h-4 w-4" />
+              </span>
+              <input
+                type="text"
+                maxLength={1000}
+                value={inquiry}
+                onChange={(e) => {
+                  setInquiry(e.target.value);
+                  if (validationError) setValidationError(null);
                 }}
-                className="hover:text-text-primary hover:underline underline-offset-4 transition-colors"
+                placeholder="Ask a question or compare two topics..."
+                className="flex-1 bg-transparent px-2 py-2 text-sm sm:text-base text-text-primary placeholder:text-text-muted outline-none min-w-0"
+              />
+              <button
+                type="submit"
+                className="glass-cta inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full text-xs sm:text-sm font-medium shrink-0 cursor-pointer"
               >
-                {t}
+                <span>Research</span>
+                <ArrowRight className="h-4 w-4" />
               </button>
-            ))}
-          </div>
-        </div>
-      </section>
+            </form>
 
-      {/* ── Architecture Pipeline Section ────────────────── */}
-      <section id="pipeline" className="px-4 sm:px-6 lg:px-8 py-16 border-t border-border bg-surface/30">
-        <div className="max-w-7xl mx-auto">
-          <div className="text-center max-w-2xl mx-auto mb-12">
-            <div className="flex items-center justify-center gap-1.5 text-xs font-mono uppercase tracking-wider text-accent mb-2">
-              <Cpu className="h-3.5 w-3.5" />
-              <span>State Graph Architecture</span>
-            </div>
-            <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-text-primary">
-              The 8-Stage Research Lifecycle
-            </h2>
-            <p className="mt-2 text-sm text-text-secondary">
-              Rather than single-pass summarization, Anveshaka executes an autonomous loop with verification checkpoints and reflection audits.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {PIPELINE_NODES.map((node) => (
-              <div
-                key={node.id}
-                className="flex flex-col justify-between rounded-xl border border-border bg-surface p-5 shadow-xs"
-              >
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-3">
-                    <span className="text-xs font-mono font-semibold text-accent px-2 py-0.5 rounded-md bg-accent-subtle border border-accent/20">
-                      Node {node.id}
-                    </span>
-                    <span className="text-[11px] font-mono uppercase text-text-muted">
-                      {node.stage}
-                    </span>
-                  </div>
-
-                  <h3 className="text-base font-semibold text-text-primary mb-1.5">
-                    {node.name}
-                  </h3>
-
-                  <p className="text-xs text-text-secondary leading-relaxed">
-                    {node.role}
-                  </p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* ── Empirical Pillars Section ────────────────────── */}
-      <section className="px-4 sm:px-6 lg:px-8 py-16 border-t border-border">
-        <div className="max-w-6xl mx-auto">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-            <div className="flex flex-col gap-3">
-              <div className="h-10 w-10 rounded-lg border border-border bg-surface flex items-center justify-center text-accent">
-                <RefreshCw className="h-5 w-5" />
-              </div>
-              <h3 className="text-base font-semibold text-text-primary">
-                Reflective Iteration
-              </h3>
-              <p className="text-xs text-text-secondary leading-relaxed">
-                A dedicated scientific auditor reviews collected evidence against each sub-facet. If claims are superficial or lack source diversity, the engine reformulates new queries and searches again.
+            {validationError && (
+              <p role="alert" className="mt-2.5 text-xs text-error font-medium">
+                {validationError}
               </p>
-            </div>
+            )}
 
-            <div className="flex flex-col gap-3">
-              <div className="h-10 w-10 rounded-lg border border-border bg-surface flex items-center justify-center text-accent">
-                <ShieldCheck className="h-5 w-5" />
-              </div>
-              <h3 className="text-base font-semibold text-text-primary">
-                Anti-Bias Neutrality
-              </h3>
-              <p className="text-xs text-text-secondary leading-relaxed">
-                Commercial marketing claims, promotional rhetoric, and sensationalism are scrubbed during content processing. Contested or qualitative claims are explicitly attributed to their origin.
-              </p>
-            </div>
-
-            <div className="flex flex-col gap-3">
-              <div className="h-10 w-10 rounded-lg border border-border bg-surface flex items-center justify-center text-accent">
-                <FileCheck2 className="h-5 w-5" />
-              </div>
-              <h3 className="text-base font-semibold text-text-primary">
-                Verifiable Citations
-              </h3>
-              <p className="text-xs text-text-secondary leading-relaxed">
-                Every assertion in the generated dossier is tied to an indexed reference `[N]` mapping to actual source URLs and titles, enabling rapid independent verification.
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* ── Recent Archive Section (If reports exist) ───── */}
-      {recentReports.length > 0 && (
-        <section className="px-4 sm:px-6 lg:px-8 py-16 border-t border-border bg-surface/20">
-          <div className="max-w-6xl mx-auto">
-            <div className="flex items-center justify-between mb-8">
-              <div>
-                <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-text-primary">
-                  Recent Synthesized Dossiers
-                </h2>
-                <p className="text-xs text-text-secondary mt-0.5">
-                  Archived research reports from the local repository.
-                </p>
-              </div>
-
-              <Link
-                href="/reports"
-                className="inline-flex items-center gap-1 text-xs font-semibold text-accent hover:underline underline-offset-4"
-              >
-                <span>View All ({recentReports.length})</span>
-                <ArrowUpRight className="h-3.5 w-3.5" />
-              </Link>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {recentReports.map((r) => {
-                const title = r.filename
-                  .replace(/\.md$/, "")
-                  .replace(/_\d{8}_\d{6}$/, "")
-                  .replace(/_/g, " ")
-                  .replace(/\b\w/g, (c) => c.toUpperCase());
-                return (
-                  <Link
-                    key={r.filename}
-                    href={`/report/${encodeURIComponent(r.filename)}`}
-                    className="flex flex-col justify-between p-4 rounded-xl border border-border bg-surface hover:border-accent hover:bg-surface-elevated transition-colors shadow-xs"
-                  >
-                    <div>
-                      <span className="text-[10px] font-mono text-text-muted block mb-1">
-                        {(r.size_bytes / 1024).toFixed(1)} KB
-                      </span>
-                      <h4 className="text-sm font-semibold text-text-primary line-clamp-2 leading-snug">
-                        {title}
-                      </h4>
-                    </div>
-                    <div className="mt-4 pt-2 border-t border-border flex items-center justify-between text-xs text-accent font-medium">
-                      <span>Read Dossier</span>
-                      <ArrowRight className="h-3 w-3" />
-                    </div>
-                  </Link>
-                );
-              })}
+            <div className="mt-4 flex items-center justify-center gap-2 flex-wrap">
+              {SAMPLE_PROMPTS.map((topic) => (
+                <button
+                  key={topic}
+                  type="button"
+                  onClick={() => router.push(`/research?q=${encodeURIComponent(topic)}`)}
+                  className="glass-pill px-3.5 py-1.5 text-xs text-text-secondary hover:text-text-primary hover:border-accent/40 transition-all cursor-pointer"
+                >
+                  {topic}
+                </button>
+              ))}
             </div>
           </div>
         </section>
-      )}
 
-      {/* ── Technical Footer ─────────────────────────────── */}
-      <footer className="border-t border-border px-4 sm:px-6 lg:px-8 py-10 mt-auto bg-surface">
-        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div className="flex items-center gap-2 text-xs text-text-secondary">
-            <Compass className="h-4 w-4 text-accent" />
-            <span className="font-semibold text-text-primary">Anveshaka</span>
-            <span className="text-text-muted">·</span>
-            <span className="font-mono text-text-muted">अन्वेषक</span>
-            <span className="text-text-muted">·</span>
-            <span>The one who investigates</span>
+        {/* Asymmetrical Editorial Bento */}
+        <section className="px-4 sm:px-6 lg:px-8 pb-16 max-w-5xl mx-auto animate-glass-in">
+          {totalReportsCount > 2 && (
+            <div className="flex items-center justify-between mb-4">
+              <span className="text-xs font-medium tracking-wide uppercase text-text-muted">
+                Recent Briefings
+              </span>
+              <Link
+                href="/reports"
+                className="glass-pill inline-flex items-center gap-1 px-3.5 py-1.5 text-xs font-medium text-accent hover:border-accent/40 transition-colors"
+              >
+                <span>View all ({totalReportsCount})</span>
+                <ArrowUpRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+            {/* Left Featured Card (Tall Asymmetric Anchor) */}
+            {featuredReport ? (
+              <Link
+                href={`/report/${encodeURIComponent(featuredReport.filename)}`}
+                className="lg:col-span-7 glass-bubble glass-bubble-interactive p-6 sm:p-8 flex flex-col justify-between gap-6 min-h-[260px]"
+              >
+                <div>
+                  <div className="flex flex-wrap items-center gap-2 mb-4">
+                    <span className="glass-pill px-3 py-1 text-[11px] font-medium text-text-secondary">
+                      {formatReportDate(featuredReport.modified)}
+                    </span>
+                    {featuredReport.read_time_minutes && (
+                      <span className="glass-pill px-3 py-1 text-[11px] font-medium text-text-muted">
+                        {featuredReport.read_time_minutes} min read
+                      </span>
+                    )}
+                    {featuredReport.sources_count && (
+                      <span className="glass-pill px-3 py-1 text-[11px] font-medium text-text-muted">
+                        {featuredReport.sources_count} sources
+                      </span>
+                    )}
+                  </div>
+
+                  <h2 className="font-serif font-normal text-2xl sm:text-[1.75rem] leading-[1.2] text-text-primary line-clamp-3">
+                    {featuredReport.query || formatReportTitle(featuredReport.filename)}
+                  </h2>
+
+                  <p className="mt-3 text-sm text-text-secondary leading-relaxed line-clamp-2">
+                    {featuredReport.intent
+                      ? `${featuredReport.intent} · Synthesized from independent web sources with verified citations.`
+                      : "Synthesized briefing organized with structured headings, inline citations, and export-ready formatting."}
+                  </p>
+                </div>
+
+                <div className="pt-4 border-t border-border-subtle flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <span className="rounded-full bg-accent-subtle px-3 py-1 text-[11px] font-medium text-accent">
+                      Cited briefing
+                    </span>
+                    <span className="rounded-full bg-surface-secondary px-3 py-1 text-[11px] font-medium text-text-secondary">
+                      PDF &amp; Markdown
+                    </span>
+                  </div>
+                  <span className="inline-flex items-center gap-1 text-xs font-medium text-accent shrink-0">
+                    <span>Read report</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </span>
+                </div>
+              </Link>
+            ) : (
+              <Link
+                href="/research"
+                className="lg:col-span-7 glass-bubble glass-bubble-interactive p-6 sm:p-8 flex flex-col justify-between gap-6 min-h-[260px]"
+              >
+                <div>
+                  <span className="glass-pill inline-block px-3 py-1 text-[11px] font-medium text-accent mb-4">
+                    Editorial Briefings
+                  </span>
+                  <h2 className="font-serif font-normal text-2xl sm:text-[1.75rem] leading-[1.2] text-text-primary">
+                    Multi-angle investigation built for careful reading
+                  </h2>
+                  <p className="mt-3 text-sm text-text-secondary leading-relaxed max-w-lg">
+                    Anveshaka breaks open-ended questions into focused angles, gathers independent sources, checks for blind spots, and writes a clear cited report.
+                  </p>
+                </div>
+
+                <div className="pt-4 border-t border-border-subtle flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <span className="rounded-full bg-accent-subtle px-3 py-1 text-[11px] font-medium text-accent">
+                      Cross-checked
+                    </span>
+                    <span className="rounded-full bg-surface-secondary px-3 py-1 text-[11px] font-medium text-text-secondary">
+                      Clean export
+                    </span>
+                  </div>
+                  <span className="inline-flex items-center gap-1 text-xs font-medium text-accent shrink-0">
+                    <span>Start researching</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </span>
+                </div>
+              </Link>
+            )}
+
+            {/* Right Asymmetric Stack */}
+            <div className="lg:col-span-5 flex flex-col gap-5">
+              {/* Top Right: Calm Research Flow Preview */}
+              <div className="glass-bubble glass-prism p-5 sm:p-6 flex flex-col justify-between">
+                <div className="flex items-center justify-between gap-2 mb-4">
+                  <h2 className="font-serif font-normal text-xl text-text-primary">
+                    Calm Research Flow
+                  </h2>
+                  <span className="text-[11px] font-medium text-text-muted">4 quiet stages</span>
+                </div>
+
+                <div className="h-1.5 w-full rounded-full bg-surface-secondary overflow-hidden mb-3.5">
+                  <div
+                    className="h-full w-3/4 rounded-full"
+                    style={{
+                      background:
+                        "linear-gradient(90deg, rgba(103, 232, 249, 0.85), rgba(167, 139, 250, 0.85), rgba(253, 186, 116, 0.8))",
+                    }}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-1 text-[11px]">
+                  {CALM_FLOW_STEPS.map((step) => (
+                    <span
+                      key={step.label}
+                      className={
+                        step.state === "active"
+                          ? "font-medium text-accent"
+                          : step.state === "completed"
+                          ? "text-text-primary"
+                          : "text-text-muted"
+                      }
+                    >
+                      {step.label}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              {/* Bottom Right: Secondary Saved Report or Library Entry */}
+              {secondaryReport ? (
+                <Link
+                  href={`/report/${encodeURIComponent(secondaryReport.filename)}`}
+                  className="flex-1 glass-bubble glass-bubble-interactive p-5 sm:p-6 flex flex-col justify-between gap-4"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-2.5">
+                      <span className="glass-pill px-2.5 py-0.5 text-[11px] text-text-muted">
+                        {formatReportDate(secondaryReport.modified)}
+                      </span>
+                      {secondaryReport.read_time_minutes && (
+                        <span className="text-[11px] text-text-muted">
+                          {secondaryReport.read_time_minutes} min read
+                        </span>
+                      )}
+                    </div>
+                    <h3 className="font-serif font-normal text-lg sm:text-xl leading-snug text-text-primary line-clamp-2">
+                      {secondaryReport.query || formatReportTitle(secondaryReport.filename)}
+                    </h3>
+                  </div>
+
+                  <div className="flex items-center justify-between text-xs font-medium text-accent pt-2 border-t border-border-subtle">
+                    <span>Read report</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </div>
+                </Link>
+              ) : (
+                <Link
+                  href="/reports"
+                  className="flex-1 glass-bubble glass-bubble-interactive p-5 sm:p-6 flex flex-col justify-between gap-4"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <span className="text-[11px] font-medium text-text-muted block mb-1.5">
+                        Saved Archive
+                      </span>
+                      <h3 className="font-serif font-normal text-xl text-text-primary">
+                        Research Library
+                      </h3>
+                      <p className="mt-1.5 text-xs text-text-secondary leading-relaxed">
+                        Browse completed reports with outline navigation, Markdown downloads, and PDF export.
+                      </p>
+                    </div>
+                    <span className="h-9 w-9 rounded-full bg-surface-secondary border border-border-subtle flex items-center justify-center text-accent shrink-0">
+                      <BookOpen className="h-4 w-4" />
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between text-xs font-medium text-accent pt-2 border-t border-border-subtle">
+                    <span>Open library</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </div>
+                </Link>
+              )}
+            </div>
           </div>
+        </section>
+      </main>
 
-          <div className="flex items-center gap-6 text-xs text-text-muted">
+      <footer className="px-4 sm:px-6 lg:px-8 py-7 mt-auto border-t border-border-subtle">
+        <div className="max-w-5xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-text-muted">
+          <span>Anveshaka · Calm cited research</span>
+          <div className="flex items-center gap-5">
             <Link href="/research" className="hover:text-text-primary transition-colors">
-              Investigate
+              Research
             </Link>
             <Link href="/reports" className="hover:text-text-primary transition-colors">
-              Archive
+              Library
             </Link>
-            <a
-              href="https://github.com/AdetyaJamwal04/Anveshaka-The-One-Who-Investigates."
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hover:text-text-primary transition-colors"
-            >
-              GitHub
-            </a>
           </div>
         </div>
       </footer>

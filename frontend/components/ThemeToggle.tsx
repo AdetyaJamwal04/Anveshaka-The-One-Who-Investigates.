@@ -1,5 +1,6 @@
 "use client";
 
+import { useSyncExternalStore } from "react";
 import { useTheme } from "./ThemeProvider";
 import { Sun, Moon, Monitor } from "lucide-react";
 
@@ -7,8 +8,11 @@ interface ThemeToggleProps {
   className?: string;
 }
 
+const subscribeNoop = () => () => {};
+
 export default function ThemeToggle({ className = "" }: ThemeToggleProps) {
   const { theme, setTheme } = useTheme();
+  const mounted = useSyncExternalStore(subscribeNoop, () => true, () => false);
 
   const options = [
     { value: "light" as const, icon: Sun, label: "Light mode" },
@@ -20,11 +24,10 @@ export default function ThemeToggle({ className = "" }: ThemeToggleProps) {
     <div
       role="radiogroup"
       aria-label="Color theme selection"
-      suppressHydrationWarning
-      className={`inline-flex items-center gap-0.5 rounded-lg border border-border bg-surface p-0.5 text-text-muted ${className}`}
+      className={`inline-flex items-center gap-0.5 rounded-full border border-border bg-surface-secondary p-0.5 text-text-muted ${className}`}
     >
       {options.map(({ value, icon: Icon, label }) => {
-        const isActive = theme === value;
+        const isActive = mounted && theme === value;
         return (
           <button
             key={value}
@@ -34,10 +37,10 @@ export default function ThemeToggle({ className = "" }: ThemeToggleProps) {
             aria-label={label}
             title={label}
             onClick={() => setTheme(value)}
-            className={`flex h-7 w-7 items-center justify-center rounded-md text-xs font-medium transition-colors ${
+            className={`flex h-7 w-7 items-center justify-center rounded-full text-xs transition-all cursor-pointer ${
               isActive
                 ? "bg-surface-elevated text-text-primary shadow-xs border border-border font-semibold"
-                : "text-text-muted hover:text-text-primary hover:bg-surface-secondary/60"
+                : "text-text-muted hover:text-text-primary hover:bg-surface/60"
             }`}
           >
             <Icon className="h-3.5 w-3.5" />

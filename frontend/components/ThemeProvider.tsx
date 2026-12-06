@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { createContext, useContext, useEffect, useSyncExternalStore } from "react";
 
 export type Theme = "light" | "dark" | "system";
 
@@ -13,76 +13,74 @@ interface ThemeContextType {
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
 const STORAGE_KEY = "anveshaka-theme";
+const THEME_EVENT = "anveshaka-theme-change";
+
+function readStoredTheme(): Theme {
+  if (typeof window === "undefined") return "dark";
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved === "light" || saved === "dark" || saved === "system") {
+      return saved;
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return "dark";
+}
+
+function subscribeTheme(callback: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === STORAGE_KEY) callback();
+  };
+  window.addEventListener("storage", onStorage);
+  window.addEventListener(THEME_EVENT, callback);
+  return () => {
+    window.removeEventListener("storage", onStorage);
+    window.removeEventListener(THEME_EVENT, callback);
+  };
+}
+
+function readSystemDark(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return false;
+  }
+  return window.matchMedia("(prefers-color-scheme: dark)").matches;
+}
+
+function subscribeSystemDark(callback: () => void): () => void {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return () => {};
+  }
+  const mq = window.matchMedia("(prefers-color-scheme: dark)");
+  mq.addEventListener("change", callback);
+  return () => mq.removeEventListener("change", callback);
+}
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setThemeState] = useState<Theme>(() => {
-    if (typeof window === "undefined") return "system";
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY) as Theme | null;
-      if (saved === "light" || saved === "dark" || saved === "system") {
-        return saved;
-      }
-    } catch {
-      // Ignore storage access errors
-    }
-    return "system";
-  });
+  const theme = useSyncExternalStore<Theme>(subscribeTheme, readStoredTheme, () => "dark");
+  const systemDark = useSyncExternalStore<boolean>(subscribeSystemDark, readSystemDark, () => true);
 
-  const applyClass = (targetTheme: Theme) => {
-    if (typeof document === "undefined") return;
+  const resolvedTheme: "light" | "dark" =
+    theme === "dark" ? "dark" : theme === "light" ? "light" : systemDark ? "dark" : "light";
+
+  useEffect(() => {
     const root = document.documentElement;
-    let isDark = false;
-    if (targetTheme === "dark") {
-      isDark = true;
-    } else if (targetTheme === "light") {
-      isDark = false;
-    } else {
-      isDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-    }
-
-    if (isDark) {
+    if (resolvedTheme === "dark") {
       root.classList.add("dark");
     } else {
       root.classList.remove("dark");
     }
-  };
-
-  useEffect(() => {
-    applyClass(theme);
-
-    if (theme === "system") {
-      const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
-      const handler = (e: MediaQueryListEvent) => {
-        const root = document.documentElement;
-        if (e.matches) {
-          root.classList.add("dark");
-        } else {
-          root.classList.remove("dark");
-        }
-      };
-      mediaQuery.addEventListener("change", handler);
-      return () => mediaQuery.removeEventListener("change", handler);
-    }
-  }, [theme]);
+  }, [resolvedTheme]);
 
   const setTheme = (newTheme: Theme) => {
-    setThemeState(newTheme);
-    applyClass(newTheme);
     try {
       localStorage.setItem(STORAGE_KEY, newTheme);
     } catch {
       // Ignore storage write errors
     }
+    window.dispatchEvent(new Event(THEME_EVENT));
   };
-
-  const resolvedTheme: "light" | "dark" =
-    theme === "dark"
-      ? "dark"
-      : theme === "light"
-      ? "light"
-      : typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches
-      ? "dark"
-      : "dark";
 
   return (
     <ThemeContext.Provider value={{ theme, resolvedTheme, setTheme }}>
@@ -98,5 +96,3 @@ export function useTheme() {
   }
   return context;
 }
-
-

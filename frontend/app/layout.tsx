@@ -22,17 +22,17 @@ const newsreader = Newsreader({
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#F7F6F2" },
-    { media: "(prefers-color-scheme: dark)", color: "#14171C" },
+    { media: "(prefers-color-scheme: light)", color: "#f3f4f8" },
+    { media: "(prefers-color-scheme: dark)", color: "#090a0f" },
   ],
   width: "device-width",
   initialScale: 1,
 };
 
 export const metadata: Metadata = {
-  title: "Anveshaka — Autonomous Research Expedition",
+  title: "Anveshaka — Deep Research",
   description:
-    "An autonomous research product. Field research, expedition logs, cartography, annotated primary sources.",
+    "Ask complex questions and receive calm, cited research reports synthesized from multiple verified sources.",
 };
 
 export default function RootLayout({
@@ -41,10 +41,10 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} ${newsreader.variable} h-full antialiased`}
+      className={`${geistSans.variable} ${geistMono.variable} ${newsreader.variable} dark h-full antialiased`}
       suppressHydrationWarning
     >
-      <body className="min-h-full flex flex-col bg-[var(--background)] text-[var(--foreground)] selection:bg-[var(--accent)] selection:text-[var(--background)]">
+      <body className="min-h-full flex flex-col bg-background text-foreground selection:bg-accent selection:text-background">
         <ThemeProvider>{children}</ThemeProvider>
       </body>
     </html>

@@ -33,7 +33,7 @@ Anveshaka decomposes complex queries into sub-questions, runs multi-round web se
 - **Evidence Deduplication** — URL-level dedup within sub-question batches prevents duplicate extraction
 - **Gap-Aware Reflection** — Evaluates evidence depth, source diversity, and specificity before deciding to loop
 - **Cited Reports** — Final output uses numbered inline citations mapped to source URLs
-- **Interactive Frontend** — Streamlit UI with real-time pipeline progress and rendered reports
+- **Interactive Frontend** — Next.js 15 web app with real-time pipeline progress and rendered reports
 - **API Server** — FastAPI with both blocking (`POST /research`) and streaming (`GET /research/stream`) endpoints
 - **Throttled LLM Calls** — Semaphore-based concurrency control to avoid hitting API rate limits
 
@@ -96,12 +96,6 @@ npm run dev
 Open [http://localhost:3000](http://localhost:3000) in your browser for the full Anveshaka research experience.
 
 ---
-
-### 🖥️ Streamlit Frontend (Alternative)
-
-```bash
-uv run streamlit run backend/app.py
-```
 
 ### CLI — Standalone Pipeline
 
@@ -168,8 +162,7 @@ Anveshaka/
 │   │   ├── reflection.py             # Stage 7 — Coverage evaluation + gap detection
 │   │   └── report_synthesizer.py     # Stage 8 — Final report generation
 │   ├── models/
-│   │   ├── model.py                  # Throttled Gemini LLM client
-│   │   └── web_client.py             # Async Tavily client
+│   │   └── model.py                  # Throttled Gemini LLM client
 │   ├── schemas/
 │   │   └── schema.py                 # Pydantic data models
 │   ├── tests/
@@ -184,7 +177,6 @@ Anveshaka/
 │   ├── main.py                       # CLI runner (imperative loop)
 │   ├── config.py                     # Environment config loader
 │   ├── utils.py                      # Filename and slug helpers
-│   └── app.py                        # Streamlit prototype UI
 ├── frontend/                         # Next.js 15 App Router frontend
 │   ├── app/
 │   │   ├── page.tsx                  # Aurora landing page
@@ -298,8 +290,7 @@ The Next.js 15 frontend utilizes Server-Side Rendering (SSR) and API Route proxi
 | LLM | Google Gemini (via `langchain-google-genai`) |
 | Agent Orchestration | LangGraph |
 | Web Search | Tavily API |
-| Production Frontend | Next.js 15, React 19, Tailwind CSS |
-| Prototype Frontend | Streamlit |
+| Web Frontend | Next.js 15, React 19, Tailwind CSS |
 | API Framework | FastAPI + Uvicorn (SSE streaming) |
 | Data Validation | Pydantic v2 |
 | Package Management | uv |

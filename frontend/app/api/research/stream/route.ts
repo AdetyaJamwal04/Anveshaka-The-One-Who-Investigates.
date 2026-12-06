@@ -1,4 +1,4 @@
-const BACKEND = process.env.BACKEND_URL || "http://127.0.0.1:8000";
+import { checkProxyRateLimit, getBackendBaseUrl, getBackendHeaders } from "@/lib/backend";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -17,29 +17,39 @@ function sseError(message: string): Response {
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
-  const query = searchParams.get("query");
+  const query = (searchParams.get("query") || "").trim();
 
-  if (!query || query.trim().length < 5) {
+  if (query.length < 5) {
     return sseError("Research question too short. Please provide at least 5 characters.");
+  }
+  if (query.length > 1000) {
+    return sseError("Research question is too long. Please keep it under 1000 characters.");
+  }
+
+  if (!checkProxyRateLimit(request, "research-stream", 10, 60)) {
+    return sseError("Too many research requests. Please wait a moment and try again.");
   }
 
   try {
-    const backendUrl = `${BACKEND}/research/stream?query=${encodeURIComponent(query.trim())}`;
+    const backendUrl = `${getBackendBaseUrl()}/research/stream?query=${encodeURIComponent(query)}`;
     const backendRes = await fetch(backendUrl, {
-      headers: { Accept: "text/event-stream" },
+      headers: getBackendHeaders({ Accept: "text/event-stream" }),
+      cache: "no-store",
       signal: request.signal,
     });
 
+    if (backendRes.status === 429) {
+      return sseError("Too many research requests. Please wait a moment and try again.");
+    }
+
     if (!backendRes.ok) {
-      const errorText = await backendRes.text().catch(() => "");
-      return sseError(`Backend service returned status ${backendRes.status}: ${errorText || "Internal error"}`);
+      return sseError("Research service is temporarily unavailable. Please try again.");
     }
 
     if (!backendRes.body) {
-      return sseError("Backend responded without a stream body.");
+      return sseError("Research service returned an empty stream.");
     }
 
-    // Pipe the SSE stream from FastAPI -> client
     return new Response(backendRes.body, {
       status: 200,
       headers: {
@@ -49,8 +59,7 @@ export async function GET(request: Request) {
         "X-Accel-Buffering": "no",
       },
     });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Connection failed";
-    return sseError(`Cannot reach backend server (${BACKEND}): ${message}. Ensure uvicorn is running.`);
+  } catch {
+    return sseError("Unable to reach the research service right now. Please try again.");
   }
 }

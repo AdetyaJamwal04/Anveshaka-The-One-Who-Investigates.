@@ -3,8 +3,6 @@
  * Maps to the FastAPI backend schemas and SSE event payloads.
  */
 
-// ── Research Pipeline Types ────────────────────────────────────
-
 export interface SubQuestion {
   id: string;
   text: string;
@@ -26,21 +24,25 @@ export type PipelineStage =
   | "Report"
   | "Complete";
 
+export type CalmStage = "Understanding" | "Searching" | "Verifying" | "Writing";
+
 export type StageStatus = "pending" | "active" | "completed";
+
+export interface CalmStageState {
+  name: CalmStage;
+  status: StageStatus;
+}
 
 export interface StageState {
   name: PipelineStage;
   status: StageStatus;
 }
 
-// ── SSE Event Payloads ─────────────────────────────────────────
-
 export interface SSEEvent {
   node: string;
   stage: PipelineStage;
   status: string;
 
-  // Optional enriched data
   sub_questions?: SubQuestion[];
   query_count?: number;
   result_count?: number;
@@ -52,39 +54,6 @@ export interface SSEEvent {
   dossier_id?: string;
   error?: string;
 }
-
-// ── Research State (Frontend) ──────────────────────────────────
-
-export type ResearchStatus = "idle" | "researching" | "completed" | "error";
-
-export interface ResearchState {
-  status: ResearchStatus;
-  query: string;
-  stages: StageState[];
-  subQuestions: SubQuestion[];
-  verdicts: Verdict[];
-  activityLog: ActivityEntry[];
-  stats: ResearchStats;
-  report: string | null;
-  error: string | null;
-}
-
-export interface ActivityEntry {
-  id: string;
-  timestamp: Date;
-  message: string;
-  type: "success" | "progress" | "info" | "error";
-}
-
-export interface ResearchStats {
-  roundNum: number;
-  maxRounds: number;
-  queryCount: number;
-  evidenceCount: number;
-  sourceCount: number;
-}
-
-// ── Report Types ───────────────────────────────────────────────
 
 export interface ReportSummary {
   filename: string;

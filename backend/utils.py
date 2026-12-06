@@ -20,17 +20,18 @@ def slugify_topic(query: str, entities: Optional[List[str]] = None, max_words: i
       - entities=['Raw Pressery', 'Yu!'] -> 'raw_pressery_yu'
       - query='Impact of mephentermine on digestion' -> 'mephentermine_digestion'
     """
-    if entities and len(entities) > 0:
-        base_text = " ".join(entities[:3])
-    else:
-        base_text = query
+    def _tokenize(text: str) -> list[str]:
+        cleaned = re.sub(r"[^a-zA-Z0-9\s]", " ", text).strip()
+        return [w.lower() for w in cleaned.split() if w]
 
-    # Remove non-alphanumeric chars (keep spaces)
-    cleaned = re.sub(r"[^a-zA-Z0-9\s]", " ", base_text).strip()
-    words = [w.lower() for w in cleaned.split() if w]
+    used_query_fallback = not entities
+    words = _tokenize(" ".join(entities[:3])) if entities else []
+    if not words:
+        words = _tokenize(query)
+        used_query_fallback = True
 
     # If derived from raw query and not explicit entities, filter common stop words
-    if not entities:
+    if used_query_fallback:
         filtered_words = [w for w in words if w not in STOP_WORDS]
         if filtered_words:
             words = filtered_words

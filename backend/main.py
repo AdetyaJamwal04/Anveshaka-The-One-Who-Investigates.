@@ -20,5 +20,5 @@ DEFAULT_QUERY = (
 )
 
 if __name__ == "__main__":
-    query = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_QUERY
+    query = " ".join(sys.argv[1:]) if len(sys.argv) > 1 else DEFAULT_QUERY
     asyncio.run(run_research(query))

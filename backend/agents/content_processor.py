@@ -1,8 +1,10 @@
 import asyncio
-from typing import List, Dict, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 from pydantic import BaseModel
-from schemas.schema import SubQuestion, SearchResult, Evidence
-from models.model import chat
+from models.model import get_chat, invoke_with_retry
+from schemas.schema import Evidence, SearchResult, SubQuestion
+
+_MAX_SOURCE_CHARS = 8000
 
 
 class _RawEvidence(BaseModel):
@@ -11,65 +13,56 @@ class _RawEvidence(BaseModel):
 
 
 class EvidenceBatch(BaseModel):
-    """
-    Container schema. Same reason as SubQuestionList and SearchQueryBatch --
-    binding directly to _RawEvidence would constrain the LLM to returning
-    exactly one claim for the entire batch instead of one per relevant source.
-    """
+    """Container schema so with_structured_output returns multiple claims."""
+
     evidence: List[_RawEvidence]
 
 
-SYSTEM_PROMPT = """You are a senior intelligence and research extraction specialist. You will be given a research sub-question and a batch of source documents (each labeled with a source id like src_1, src_2).
+SYSTEM_PROMPT = """You are an objective research evidence extractor. Given a sub-question and a batch of web search results, extract specific, factual, traceable claims that help answer the sub-question.
 
-Your job is to extract comprehensive, high-density factual evidence claims that thoroughly answer the sub-question.
-
-Extraction Standards:
-1. Information Density: Do NOT oversimplify or produce shallow 1-sentence summaries. Retain critical specifics:
-   - Quantitative data (percentages, statistics, sample sizes, metrics, dates, dosages, costs, dollar amounts).
-   - Technical & Mechanistic details (underlying mechanisms, biological/chemical pathways, system architectures, causal chains).
-   - Context & Nuance (conditions under which findings hold, notable exceptions, expert attributions, empirical study findings).
-2. Granularity: A rich source document should yield MULTIPLE detailed claims exploring different facets of the sub-question.
-3. Relevance: Extract claims ONLY from sources with genuine relevance to the sub-question. If a source is off-topic, promotional, or boilerplate, contribute ZERO claims from that source.
-4. Accuracy & Attribution:
-   - Each claim must be strictly faithful to the source content (no hallucination or speculation).
-   - Each claim must be attributed to exactly ONE source using its exact source id (e.g., "src_1").
-   - Do NOT merge claims from different sources into a single claim.
-5. Self-Contained: Each claim must be clear and meaningful on its own.
+Rules:
+- Each claim MUST be directly supported by one of the provided sources. Do not extrapolate, invent, or blend facts across sources into a single unattributable claim.
+- Cite the exact source_id (e.g., "src_1") that supports each claim.
+- Make each claim self-contained and concrete: include specific numbers, dates, entity names, mechanisms, or findings when present.
+- Avoid vague or meta claims like "this article discusses X" or "there are several factors".
+- Do not include markdown formatting inside the claim text.
+- If a source contains nothing relevant to the sub-question, simply extract no claims from it.
 """
 
 USER_PROMPT_TEMPLATE = """Sub-question: {sub_question_text}
 
-Extract relevant claims from the following sources:
-
+Sources:
 {sources_block}
+
+Extract all factual claims from these sources that help answer the sub-question.
 """
 
 
-def _dedupe_by_url(search_results: List[SearchResult]) -> List[SearchResult]:
-    """Removes duplicate sources within a single sub-question's group, keeping first occurrence."""
-    seen = set()
-    return [sr for sr in search_results if not (sr.url in seen or seen.add(sr.url))]
+def _dedupe_by_url(results: List[SearchResult]) -> List[SearchResult]:
+    seen_urls: Set[str] = set()
+    deduped: List[SearchResult] = []
+    for sr in results:
+        if sr.url not in seen_urls:
+            seen_urls.add(sr.url)
+            deduped.append(sr)
+    return deduped
 
 
-def _build_sources_block(
-    search_results: List[SearchResult],
-) -> Tuple[str, Dict[str, SearchResult]]:
-    """
-    Labels each SearchResult with a short source id (src_1, src_2, ...) and
-    returns both the formatted prompt block and a mapping from source_id back
-    to the original SearchResult -- so the LLM never has to handle/reproduce
-    actual URLs, and we look up the real url/title programmatically after
-    parsing instead.
-    """
-    blocks = []
+def _build_sources_block(search_results: List[SearchResult]) -> Tuple[str, Dict[str, SearchResult]]:
+    blocks: List[str] = []
     source_map: Dict[str, SearchResult] = {}
 
     for i, sr in enumerate(search_results, start=1):
-        source_id = f"src_{i}"
-        source_map[source_id] = sr
-        blocks.append(f"[{source_id}] {sr.title}\n{sr.content}")
+        src_id = f"src_{i}"
+        source_map[src_id] = sr
+        body = sr.content[:_MAX_SOURCE_CHARS] if len(sr.content) > _MAX_SOURCE_CHARS else sr.content
+        blocks.append(
+            f"[{src_id}] Title: {sr.title}\n"
+            f"URL: {sr.url}\n"
+            f"Content:\n{body}"
+        )
 
-    return "\n\n".join(blocks), source_map
+    return "\n\n---\n\n".join(blocks), source_map
 
 
 async def _call_llm_for_evidence_extraction(
@@ -77,79 +70,72 @@ async def _call_llm_for_evidence_extraction(
     search_results: List[SearchResult],
 ) -> Tuple[List[_RawEvidence], Dict[str, SearchResult]]:
     sources_block, source_map = _build_sources_block(search_results)
-
     user_prompt = USER_PROMPT_TEMPLATE.format(
         sub_question_text=sub_question_text,
         sources_block=sources_block,
     )
 
-    for attempt in range(5):
-        try:
-            result = await chat.with_structured_output(EvidenceBatch).ainvoke(
+    try:
+        result = await invoke_with_retry(
+            lambda: get_chat().with_structured_output(EvidenceBatch).ainvoke(
                 [
                     ("system", SYSTEM_PROMPT),
                     ("user", user_prompt),
                 ]
-            )
-            return result.evidence, source_map
-        except Exception as e:
-            print(f"[content_processor] LLM evidence extraction failed (attempt {attempt+1}/5): {e}")
-            if attempt < 4:
-                await asyncio.sleep(2 ** attempt)  # 1s, 2s, 4s, 8s backoff
-            else:
-                return [], source_map
-    
-    return [], source_map
+            ),
+            label="content_processor",
+        )
+        return result.evidence, source_map
+    except Exception:
+        return [], source_map
 
 
 async def extract_evidence(
     sub_questions: List[SubQuestion],
     search_results: List[SearchResult],
+    seen_urls_by_sq: Optional[Dict[str, Set[str]]] = None,
 ) -> List[Evidence]:
-    """
-    Main entry point. Groups search_results by sub_question_id and runs one
-    batched extraction call per sub-question (not per individual SearchResult
-    -- same cost/latency reasoning as the search query generator).
-
-    Sub-questions with zero surviving SearchResults are skipped entirely --
-    no LLM call wasted on an empty batch.
-    """
+    """Extract deduplicated, ranked evidence claims per sub-question."""
     grouped: Dict[str, List[SearchResult]] = {sq.id: [] for sq in sub_questions}
     for sr in search_results:
         grouped.setdefault(sr.sub_question_id, []).append(sr)
 
     async def _extract_for_sq(sq: SubQuestion) -> List[Evidence]:
-        sq_results = grouped.get(sq.id, [])
+        already_seen = (seen_urls_by_sq or {}).get(sq.id, set())
+        sq_results = [sr for sr in grouped.get(sq.id, []) if sr.url not in already_seen]
         sq_results = _dedupe_by_url(sq_results)
         if not sq_results:
             return []
-        # Keep top 6 highest-quality results per sub-question to optimize latency
-        sq_results = sq_results[:6]
 
+        sq_results = sorted(sq_results, key=lambda r: r.score, reverse=True)[:6]
         raw_evidence, source_map = await _call_llm_for_evidence_extraction(sq.text, sq_results)
 
-        evidence_items = []
+        evidence_items: List[Evidence] = []
+        seen_claims: Set[Tuple[str, str]] = set()
         for item in raw_evidence:
             source = source_map.get(item.source_id)
             if source is None:
-                # LLM referenced a source id that doesn't exist in this batch -- skip it
                 continue
+            claim_text = " ".join((item.claim or "").split())
+            if not claim_text:
+                continue
+            dedupe_key = (source.url, claim_text.casefold())
+            if dedupe_key in seen_claims:
+                continue
+            seen_claims.add(dedupe_key)
 
             evidence_items.append(
                 Evidence(
                     sub_question_id=sq.id,
-                    claim=item.claim,
+                    claim=claim_text,
                     source_url=source.url,
                     source_title=source.title,
                 )
             )
         return evidence_items
 
-    # Run all sub-question extractions concurrently
     results = await asyncio.gather(*(_extract_for_sq(sq) for sq in sub_questions))
-
     all_evidence: List[Evidence] = []
     for batch in results:
         all_evidence.extend(batch)
-
     return all_evidence

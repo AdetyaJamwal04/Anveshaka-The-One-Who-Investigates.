@@ -3,58 +3,80 @@ Dossier & Knowledge Persistence Layer for Anveshaka.
 Provides structured storage, indexing, and retrieval of research dossiers.
 """
 
-import os
-import json
-import sqlite3
 import asyncio
-from abc import ABC, abstractmethod
-from typing import List, Optional
+import json
+import os
+import re
+import sqlite3
+from contextlib import closing
 from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, List, Optional
 from schemas.schema import ResearchRecord
 
-
-class BaseDossierStore(ABC):
-    @abstractmethod
-    async def save_dossier(self, record: ResearchRecord) -> str:
-        """Saves a dossier record and returns its unique ID."""
-        pass
-
-    @abstractmethod
-    async def get_dossier(self, dossier_id: str) -> Optional[ResearchRecord]:
-        """Retrieves a dossier by ID."""
-        pass
-
-    @abstractmethod
-    async def list_dossiers(self, limit: int = 50) -> List[ResearchRecord]:
-        """Lists recent dossiers sorted by creation time descending."""
-        pass
-
-    @abstractmethod
-    async def delete_dossier(self, dossier_id: str) -> bool:
-        """Deletes a dossier by ID."""
-        pass
+_VALID_ID_RE = re.compile(r"^[a-zA-Z0-9._-]+$")
 
 
-class SQLiteDossierStore(BaseDossierStore):
+def get_default_reports_dir() -> str:
+    backend_dir = os.path.dirname(os.path.abspath(__file__))
+    root_dir = os.path.dirname(backend_dir)
+    return os.path.join(root_dir, "reports")
+
+
+def validate_dossier_id(raw_id: str) -> str:
+    """Strip optional trailing .md and reject empty or path-traversal identifiers."""
+    clean_id = (raw_id or "").strip().removesuffix(".md")
+    if (
+        not clean_id
+        or clean_id in (".", "..")
+        or ".." in clean_id
+        or "/" in clean_id
+        or "\\" in clean_id
+        or not _VALID_ID_RE.match(clean_id)
+    ):
+        raise ValueError(f"Invalid dossier identifier: {raw_id!r}")
+    return clean_id
+
+
+def safe_resolve_under(base_dir: str, filename: str) -> Path:
+    """Resolve filename strictly inside base_dir, rejecting path escapes."""
+    if not filename or "/" in filename or "\\" in filename or ".." in filename:
+        raise ValueError(f"Invalid filename: {filename!r}")
+    base = Path(base_dir).resolve()
+    target = (base / filename).resolve()
+    if target == base or not target.is_relative_to(base):
+        raise ValueError(f"Path escapes base directory: {filename!r}")
+    return target
+
+
+class SQLiteDossierStore:
     """
-    Production-grade SQLite-backed persistence store.
+    SQLite-backed persistence store.
     Stores full metadata, relational indexes, and writes human-readable markdown files.
     """
 
     def __init__(self, storage_dir: Optional[str] = None):
+        explicit_dir = storage_dir is not None
         if storage_dir is None:
-            # Default to reports/ directory at project root
-            backend_dir = os.path.dirname(os.path.abspath(__file__))
-            root_dir = os.path.dirname(backend_dir)
-            storage_dir = os.path.join(root_dir, "reports")
-        
+            storage_dir = get_default_reports_dir()
+
         self.storage_dir = storage_dir
         os.makedirs(self.storage_dir, exist_ok=True)
-        self.db_path = os.getenv("DOSSIER_DB_PATH", os.path.join(self.storage_dir, "dossiers.db"))
+        if explicit_dir:
+            self.db_path = os.path.join(self.storage_dir, "dossiers.db")
+        else:
+            self.db_path = os.getenv("DOSSIER_DB_PATH") or os.path.join(self.storage_dir, "dossiers.db")
+        db_parent = os.path.dirname(os.path.abspath(self.db_path))
+        os.makedirs(db_parent, exist_ok=True)
         self._init_db()
 
-    def _init_db(self):
-        with sqlite3.connect(self.db_path) as conn:
+    def _connect(self) -> sqlite3.Connection:
+        return sqlite3.connect(self.db_path, timeout=30.0)
+
+    def _init_db(self) -> None:
+        with closing(self._connect()) as conn:
+            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.execute("PRAGMA synchronous=NORMAL;")
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS dossiers (
                     id TEXT PRIMARY KEY,
@@ -75,9 +97,30 @@ class SQLiteDossierStore(BaseDossierStore):
             conn.execute("CREATE INDEX IF NOT EXISTS idx_dossiers_created_at ON dossiers (created_at DESC)")
             conn.commit()
 
+    @staticmethod
+    def _row_to_record(row: sqlite3.Row) -> ResearchRecord:
+        return ResearchRecord(
+            id=row["id"],
+            query=row["query"],
+            report_markdown=row["report_markdown"],
+            intent=row["intent"] or "research",
+            architecture=row["architecture"] or "multi_question",
+            scope=row["scope"] or "moderate",
+            entities=json.loads(row["entities"]) if row["entities"] else [],
+            sub_questions=json.loads(row["sub_questions"]) if row["sub_questions"] else [],
+            sources_count=row["sources_count"] or 0,
+            claims_count=row["claims_count"] or 0,
+            rounds_executed=row["rounds_executed"] or 1,
+            created_at=row["created_at"],
+            read_time_minutes=row["read_time_minutes"] or 1,
+        )
+
     async def save_dossier(self, record: ResearchRecord) -> str:
-        def _write():
-            with sqlite3.connect(self.db_path) as conn:
+        clean_id = validate_dossier_id(record.id)
+        md_path = safe_resolve_under(self.storage_dir, f"{clean_id}.md")
+
+        def _write() -> str:
+            with closing(self._connect()) as conn:
                 conn.execute("""
                     INSERT OR REPLACE INTO dossiers (
                         id, query, report_markdown, intent, architecture, scope,
@@ -85,7 +128,7 @@ class SQLiteDossierStore(BaseDossierStore):
                         rounds_executed, created_at, read_time_minutes
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, (
-                    record.id,
+                    clean_id,
                     record.query,
                     record.report_markdown,
                     record.intent,
@@ -101,99 +144,95 @@ class SQLiteDossierStore(BaseDossierStore):
                 ))
                 conn.commit()
 
-            # Also persist markdown to file for direct disk/git inspection
-            md_path = os.path.join(self.storage_dir, f"{record.id}.md")
             with open(md_path, "w", encoding="utf-8") as f:
                 f.write(record.report_markdown)
 
-            return record.id
+            return clean_id
 
         return await asyncio.to_thread(_write)
 
     async def get_dossier(self, dossier_id: str) -> Optional[ResearchRecord]:
-        def _read():
-            # Normalize ID if passed with .md extension
-            clean_id = dossier_id.replace(".md", "")
-            with sqlite3.connect(self.db_path) as conn:
+        clean_id = validate_dossier_id(dossier_id)
+        md_path = safe_resolve_under(self.storage_dir, f"{clean_id}.md")
+
+        def _read() -> Optional[ResearchRecord]:
+            with closing(self._connect()) as conn:
                 conn.row_factory = sqlite3.Row
                 cursor = conn.execute("SELECT * FROM dossiers WHERE id = ?", (clean_id,))
                 row = cursor.fetchone()
-                if not row:
-                    # Fallback: check if markdown file exists on disk
-                    md_path = os.path.join(self.storage_dir, f"{clean_id}.md")
-                    if os.path.isfile(md_path):
-                        with open(md_path, "r", encoding="utf-8") as f:
-                            content = f.read()
-                        words = len(content.split())
-                        stat = os.stat(md_path)
-                        return ResearchRecord(
-                            id=clean_id,
-                            query=clean_id.replace("_", " "),
-                            report_markdown=content,
-                            created_at=datetime.fromtimestamp(stat.st_mtime).isoformat(),
-                            read_time_minutes=max(1, words // 200),
-                        )
-                    return None
+                if row:
+                    return self._row_to_record(row)
 
+            if md_path.is_file():
+                content = md_path.read_text(encoding="utf-8")
+                words = len(content.split())
+                stat = md_path.stat()
                 return ResearchRecord(
-                    id=row["id"],
-                    query=row["query"],
-                    report_markdown=row["report_markdown"],
-                    intent=row["intent"] or "research",
-                    architecture=row["architecture"] or "multi_question",
-                    scope=row["scope"] or "moderate",
-                    entities=json.loads(row["entities"]) if row["entities"] else [],
-                    sub_questions=json.loads(row["sub_questions"]) if row["sub_questions"] else [],
-                    sources_count=row["sources_count"],
-                    claims_count=row["claims_count"],
-                    rounds_executed=row["rounds_executed"],
-                    created_at=row["created_at"],
-                    read_time_minutes=row["read_time_minutes"],
+                    id=clean_id,
+                    query=clean_id.replace("_", " "),
+                    report_markdown=content,
+                    created_at=datetime.fromtimestamp(stat.st_mtime).isoformat(),
+                    read_time_minutes=max(1, words // 200),
                 )
+            return None
 
         return await asyncio.to_thread(_read)
 
     async def list_dossiers(self, limit: int = 50) -> List[ResearchRecord]:
-        def _list():
-            records = []
-            with sqlite3.connect(self.db_path) as conn:
+        def _list() -> List[ResearchRecord]:
+            with closing(self._connect()) as conn:
                 conn.row_factory = sqlite3.Row
                 cursor = conn.execute(
                     "SELECT * FROM dossiers ORDER BY created_at DESC LIMIT ?", (limit,)
                 )
-                for row in cursor.fetchall():
-                    records.append(
-                        ResearchRecord(
-                            id=row["id"],
-                            query=row["query"],
-                            report_markdown=row["report_markdown"],
-                            intent=row["intent"] or "research",
-                            architecture=row["architecture"] or "multi_question",
-                            scope=row["scope"] or "moderate",
-                            entities=json.loads(row["entities"]) if row["entities"] else [],
-                            sub_questions=json.loads(row["sub_questions"]) if row["sub_questions"] else [],
-                            sources_count=row["sources_count"],
-                            claims_count=row["claims_count"],
-                            rounds_executed=row["rounds_executed"],
-                            created_at=row["created_at"],
-                            read_time_minutes=row["read_time_minutes"],
-                        )
-                    )
-            return records
+                return [self._row_to_record(row) for row in cursor.fetchall()]
+
+        return await asyncio.to_thread(_list)
+
+    async def list_dossier_summaries(self, limit: int = 100) -> List[Dict[str, Any]]:
+        """List dossier metadata and UTF-8 byte sizes without loading full markdown blobs."""
+        def _list() -> List[Dict[str, Any]]:
+            with closing(self._connect()) as conn:
+                conn.row_factory = sqlite3.Row
+                cursor = conn.execute(
+                    """
+                    SELECT id, query, intent, sources_count, claims_count,
+                           created_at, read_time_minutes,
+                           LENGTH(CAST(report_markdown AS BLOB)) AS size_bytes
+                    FROM dossiers
+                    ORDER BY created_at DESC
+                    LIMIT ?
+                    """,
+                    (limit,),
+                )
+                return [
+                    {
+                        "id": row["id"],
+                        "query": row["query"],
+                        "intent": row["intent"] or "research",
+                        "sources_count": row["sources_count"] or 0,
+                        "claims_count": row["claims_count"] or 0,
+                        "created_at": row["created_at"],
+                        "read_time_minutes": row["read_time_minutes"] or 1,
+                        "size_bytes": row["size_bytes"] or 0,
+                    }
+                    for row in cursor.fetchall()
+                ]
 
         return await asyncio.to_thread(_list)
 
     async def delete_dossier(self, dossier_id: str) -> bool:
-        def _delete():
-            clean_id = dossier_id.replace(".md", "")
-            with sqlite3.connect(self.db_path) as conn:
+        clean_id = validate_dossier_id(dossier_id)
+        md_path = safe_resolve_under(self.storage_dir, f"{clean_id}.md")
+
+        def _delete() -> bool:
+            with closing(self._connect()) as conn:
                 cursor = conn.execute("DELETE FROM dossiers WHERE id = ?", (clean_id,))
                 conn.commit()
                 deleted = cursor.rowcount > 0
 
-            md_path = os.path.join(self.storage_dir, f"{clean_id}.md")
-            if os.path.isfile(md_path):
-                os.remove(md_path)
+            if md_path.is_file():
+                md_path.unlink()
                 deleted = True
 
             return deleted
@@ -201,11 +240,10 @@ class SQLiteDossierStore(BaseDossierStore):
         return await asyncio.to_thread(_delete)
 
 
-# Global singleton instance
-_STORE_INSTANCE: Optional[BaseDossierStore] = None
+_STORE_INSTANCE: Optional[SQLiteDossierStore] = None
 
 
-def get_dossier_store() -> BaseDossierStore:
+def get_dossier_store() -> SQLiteDossierStore:
     global _STORE_INSTANCE
     if _STORE_INSTANCE is None:
         _STORE_INSTANCE = SQLiteDossierStore()

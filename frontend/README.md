@@ -1,22 +1,24 @@
 # Anveshaka Frontend
 
-Modern web frontend for the **Anveshaka** autonomous deep research agent. Built with Next.js 15, React 19, TypeScript, and Tailwind CSS.
+Web client for the **Anveshaka** autonomous deep research agent, built with **Next.js 16**, **React 19**, **TypeScript**, and **Tailwind CSS v4**.
 
-## Features
+## Design & Features
 
-- **Linear / Vercel-Inspired Design**: Sleek dark aesthetic with responsive layout and typography.
-- **Top Navigation Bar**: Direct navigation back to the inquiry home page via the ANVESHAKA wordmark and "New Expedition" action.
-- **Live Pipeline Tracker**: 6-stage real-time progress visualization connected to the FastAPI backend via Server-Sent Events (SSE).
-- **Heartbeat-Resilient Streaming**: Emits and consumes background ping heartbeats (`: ping\n\n`) to prevent proxy and edge dropouts during intensive research rounds.
-- **Interactive Research Dashboard**: Live activity log, sub-question facet cards, and rich markdown report rendering with inline citations.
-- **Dossier Viewer**: Dedicated view with Table of Contents, word count, citation count, and export options (PDF / Markdown download).
-- **Theme Support**: Seamless Dark/Light mode toggle powered by custom design tokens.
+- **Spatial Obsidian Glass & Editorial Asymmetric Layout:** Dark-first obsidian glass canvas (`Newsreader` serif display headings + `Geist` UI typography) with cyan–lavender–amber prism refraction, luminous pearl CTA pills, and a Light Mineral Quartz mode toggle.
+- **Floating Capsule Navigation:** Compact frosted navigation capsule (`Anveshaka`, `Research` / `Library` switcher, `Light / System / Dark` toggle, and `New Research` CTA) with responsive mobile drawer.
+- **Calm 4-Stage Research Workspace (`/research`):** Real-time SSE progress bar mapped cleanly into plain-English customer phases (`Understanding` → `Searching` → `Verifying` → `Writing`), supporting `: ping` heartbeats and graceful final-round transitions without raw telemetry clutter.
+- **Asymmetrical Landing Bento (`/`):** Prism search capsule paired with recent brief cards and a compact workflow preview.
+- **Library & Cited Dossier Reader (`/reports`, `/report/[id]`):** Live query filtering, outline Table of Contents (`strict-mode` deterministic heading anchors), clean Markdown `.md` downloads (`?raw=1`), and isolated light-paper PDF export via `ExportPdfButton`.
 
-## Architecture
+## Server-Side Proxy Architecture
 
-The frontend acts as an edge/server-side proxy for the backend:
-- Browser connects to Next.js API Routes (`/api/research/stream`, `/api/reports`, `/api/health`).
-- Next.js server-side proxies forward requests to the FastAPI backend service via `BACKEND_URL`, avoiding cross-origin (CORS) and firewall restrictions.
+Browser traffic talks strictly to Next.js Route Handlers under `/api/*`, which inject shared helpers from [lib/backend.ts](lib/backend.ts):
+- `GET /api/health` → `BACKEND_URL/health`
+- `GET /api/reports` → `BACKEND_URL/reports`
+- `GET /api/reports/[filename]` (`?raw=1` optional) → `BACKEND_URL/reports/{filename}`
+- `GET /api/research/stream` → `BACKEND_URL/research/stream` (edge per-IP rate limiting + sanitized SSE errors)
+
+When `BACKEND_API_KEY` is configured in the Next.js server environment, every proxy request automatically attaches `X-API-Key` server-side so credentials never reach the browser.
 
 ## Quick Start
 
@@ -25,47 +27,45 @@ The frontend acts as an edge/server-side proxy for the backend:
 npm install
 ```
 
-### 2. Configure Environment (Optional)
-Create `.env.local` in the `frontend` folder if connecting to a custom backend (defaults to `http://127.0.0.1:8000`):
+### 2. Configure Environment *(Optional locally)*
+Create `frontend/.env.local` if pointing to a non-default backend (defaults to `http://127.0.0.1:8000`):
 ```env
 BACKEND_URL=http://127.0.0.1:8000
+# Optional unless backend has BACKEND_API_KEY enabled:
+# BACKEND_API_KEY=your_shared_secret
 ```
-> For production deployments (e.g. Cloud Run), set `BACKEND_URL` to your live Cloud Run URL (e.g., in `apphosting.yaml`).
 
 ### 3. Run Development Server
 ```bash
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) in your browser.
+Open [http://localhost:3000](http://localhost:3000).
 
-## Build & Test
+## Verification & Build
 
 ```bash
-# Build for production
+npm test -- --watchAll=false
+npm run typecheck
+npm run lint
 npm run build
-
-# Start production server locally
-npm run start
 ```
 
 ## Deployment (Firebase App Hosting)
 
-This frontend is configured for deployment using **Firebase App Hosting**:
+Configured via `apphosting.yaml` and `firebase.json`:
 
-1. Ensure `apphosting.yaml` has the correct live backend URL:
+1. Set runtime environment variables / Cloud Secret Manager bindings in `apphosting.yaml`:
    ```yaml
    env:
      - variable: BACKEND_URL
        value: https://anveshaka-backend-xxxxxx.us-central1.run.app
        availability:
-         - BUILD
          - RUNTIME
    ```
+   Uncomment and configure the `BACKEND_API_KEY` secret block in `apphosting.yaml` once registered in GCP Secret Manager (`firebase apphosting:secrets:set BACKEND_API_KEY`).
 
-2. Deploy using the Firebase CLI:
+2. Deploy with the Firebase CLI:
    ```bash
    firebase deploy
    ```
-
-3. Ignore rules are configured in `.firebaseignore`, `.gcloudignore`, and `firebase.json` (`apphosting.ignore`) to exclude `.next`, `node_modules`, and local secrets from being uploaded.

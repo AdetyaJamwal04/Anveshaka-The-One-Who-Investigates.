@@ -77,3 +77,12 @@
 - `npm run build` (`next build`) -> **Compiled & built all 8 routes** (exit `0`)
 - Backend regression (`pytest -v`) -> **`96 passed`** (`0` failures, `0` skipped)
 - No `git commit` executed.
+
+---
+
+## Follow-Up Obsidian Asymmetric UI, Proxy Hardening & Polish Pass (Merged & Updated)
+
+- **Obsidian Asymmetric Redesign:** Switched to dark-first Spatial Obsidian Glass + Editorial Asymmetric bento layout (`app/page.tsx`, `globals.css`, `ThemeProvider.tsx`, `Navbar.tsx`, `PipelineTracker.tsx`, `research/page.tsx`, `reports/page.tsx`, `layout.tsx`), verified live at `http://localhost:3099` (`0` overflow, `0` uncaught console errors).
+- **Proxy Hardening & Security Headers:** Centralized server-side `X-API-Key` forwarding and edge stream rate limiting in `frontend/lib/backend.ts`, rejected bare `.` report IDs, restricted `apphosting.yaml` `BACKEND_URL` to `RUNTIME`, and added security headers in `next.config.ts`.
+- **Deferred Minor Items Resolved:** Wired `AbortSignal` into `listReports` / `getReport` across pages, handled `will_continue` cleanly on final-round `reflect`, trimmed library search queries, fixed CommonMark `## C#` heading parsing (`lib/format.ts`), and scoped `pre > code` PDF styles (`ExportPdfButton.tsx`).
+- **Updated Verification Snapshot:** `npm test -- --watchAll=false` -> **`8 suites, 31 tests passed`**; `tsc --noEmit` -> **`0` errors**; `eslint` -> **`0` errors, 0 warnings**; `npm run build` -> exit **`0`**.

@@ -93,3 +93,11 @@
 - `.venv\Scripts\pytest.exe -v` -> **`96 passed, 1 warning in 20.93s`** (`0` failures, `0` skipped)
 - `.venv\Scripts\python.exe -c "import runpy; runpy.run_path('personal_run/my_use.py', run_name='not_main'); print('my_use ok')"` -> **`my_use ok`** (exit `0`)
 - `git diff --name-only` -> Confirms zero modifications in `frontend/`, `Dockerfile`, `frontend/apphosting.yaml`, or `frontend/firebase.json`; no `git commit` run.
+
+---
+
+## Follow-Up Hardening, Priority 2 Polish & Pyright Pass (Merged & Updated)
+
+- **Public Exposure Hardening:** Added constant-time `BACKEND_API_KEY` auth (`401` on bad/missing key, `503` fail-closed when `K_SERVICE`/`ENVIRONMENT=production`/`REQUIRE_BACKEND_AUTH=true`), bounded per-IP sliding-window rate limits (`RESEARCH_RATE_LIMIT`, `REPORTS_RATE_LIMIT`), `MAX_CONCURRENT_RESEARCH` concurrency cap, security response headers, production `/docs` toggle, and hardened non-root `uv.lock` `Dockerfile` (verified build + runtime container checks).
+- **Deferred Minor Items Resolved:** Out-of-range `[N]` citation stripping and `thinking` block skip (`report_synthesizer.py`), descending `modified` archive sorting & `will_continue` SSE metadata (`api.py`), pre-dedupe descending score sorting (`content_processor.py`), `>=3` claims & `>=2` sources omitted verdict fallback (`reflection.py`), DDG double-encoded `uddg` test (`test_search_executor.py`), unused `sys` import cleanup (`test_stream.py`), `SecretStr` wrapping (`model.py`), and all 44 Pyright static typing errors fixed (`pyright>=1.1.0` added to `pyproject.toml`).
+- **Updated Verification Snapshot:** `.venv\Scripts\pyright.exe` -> **`0 errors, 0 warnings`**; `.venv\Scripts\pytest.exe -v` -> **`105 passed`** (`0` failures, `0` skipped).

@@ -1,6 +1,6 @@
 # 🔍 Anveshaka — अन्वेषक
 
-**The one who investigates.** An autonomous deep research agent powered by **LangGraph**, **Google Gemini**, and **Tavily**. Give it a question — it researches, reflects, iterates, and delivers a cited markdown report.
+**The one who investigates.** An autonomous deep research agent powered by **LangGraph**, **Google Gemini**, and **Tavily**. Give it a question — it researches, reflects, iterates, and delivers a cited markdown report through a Spatial Obsidian Glass web app or CLI.
 
 <p align="center">
   <img src="assets/architecture.jpg" alt="Anveshaka Architecture" width="500">
@@ -8,40 +8,34 @@
 
 ## How It Works
 
-Anveshaka decomposes complex queries into sub-questions, runs multi-round web searches with automatic quality filtering, extracts evidence via LLM, reflects on coverage gaps, and synthesizes everything into a structured research report with inline citations.
+Anveshaka decomposes complex queries into sub-questions, runs multi-round web searches with automated quality filtering (plus a DuckDuckGo Lite fallback), extracts traceable evidence via LLM, reflects on coverage gaps, and synthesizes everything into a structured research report with verified inline citations.
 
 ### Pipeline Stages
 
 | Stage | Agent | What It Does |
 |-------|-------|-------------|
-| 1 | **Query Synthesizer** | Analyzes the query — extracts intent, scope, entities, and determines if it's single or multi-question |
-| 2 | **Sub-question Generator** | Decomposes complex queries into independently researchable sub-questions (3–6 facets) |
-| 3 | **Search Query Generator** | Creates 2–4 diverse, angle-based search queries per sub-question |
-| 4 | **Search Executor** | Runs Tavily web searches with quality filtering (removes junk, PDF artifacts, link-heavy pages) |
-| 5 | **Evidence Extractor** | LLM extracts factual claims from search results, traceable to individual sources |
-| 6 | **Knowledge Store** | Accumulates evidence across rounds with per-sub-question tracking |
-| 7 | **Reflection Agent** | Evaluates coverage depth, source diversity, and specificity — loops back if gaps found (max 3 rounds) |
-| 8 | **Report Synthesizer** | Generates a detailed markdown report with inline citations `[1]`, `[2]` and a references section |
+| 1 | **Query Synthesizer** | Analyzes the query — extracts intent, scope, entities, and single vs multi-question architecture |
+| 2 | **Sub-question Generator** | Decomposes multi-faceted queries into independently researchable sub-questions (up to 6 facets) |
+| 3 | **Search Query Generator** | Creates diverse, angle-based search queries per sub-question and incorporates gap feedback across rounds |
+| 4 | **Search Executor** | Runs Tavily searches with DuckDuckGo Lite fallback, URL canonicalization, and quality filtering |
+| 5 | **Evidence Extractor** | LLM extracts deduplicated, source-tracked factual claims from top-ranked search results |
+| 6 | **Knowledge Store** | Accumulates evidence across rounds with per-sub-question unique source and URL tracking |
+| 7 | **Reflection Agent** | Evaluates coverage depth and source diversity — loops back if gaps remain (default `MAX_ROUNDS=2`) |
+| 8 | **Report Synthesizer** | Generates a cited markdown report, strips out-of-range `[N]` markers, and ensures a `## References` section |
 
 ## Features
 
-- **Iterative Research Loop** — Up to 3 rounds of search → extract → reflect, narrowing gaps each round
-- **Structured Query Analysis** — Classifies intent, scope, and architecture before decomposition
-- **Intelligent Decomposition** — Breaks multi-faceted queries into independently researchable sub-questions
-- **Diverse Search Angles** — Generates 2–4 angle-based queries per sub-question (not just rephrasings)
-- **Quality Filtering** — Removes junk results: short content, PDF extraction artifacts, link-heavy pages
-- **Evidence Deduplication** — URL-level dedup within sub-question batches prevents duplicate extraction
-- **Gap-Aware Reflection** — Evaluates evidence depth, source diversity, and specificity before deciding to loop
-- **Cited Reports** — Final output uses numbered inline citations mapped to source URLs
-- **Interactive Frontend** — Next.js 15 web app with real-time pipeline progress and rendered reports
-- **API Server** — FastAPI with both blocking (`POST /research`) and streaming (`GET /research/stream`) endpoints
-- **Throttled LLM Calls** — Semaphore-based concurrency control to avoid hitting API rate limits
+- **Iterative Gap-Aware Research** — Multi-round loop (default `MAX_ROUNDS=2`, configurable) narrowing weak sub-questions each round
+- **Tavily Primary + DuckDuckGo Fallback** — Resilient web retrieval with host authority scoring, canonical URL normalization, and low-quality snippet filtering
+- **Traceable Cited Briefings** — Numbered inline citations `[1]`, `[2]` verified against accumulated sources, exported cleanly as Markdown or PDF
+- **Customer-Facing Obsidian Glass Web App** — Next.js 16 + React 19 UI featuring Spatial Obsidian dark-first design (with Light Mineral Quartz toggle), asymmetrical editorial bento landing view, calm 4-stage live progress (`Understanding → Searching → Verifying → Writing`), and outline reader
+- **Hardened FastAPI Backend & Persistent Dossiers** — SQLite WAL-backed dossier store (`dossiers.db`) + Markdown archive, loop-scoped async concurrency semaphores, SSE heartbeats, optional/fail-closed API key authentication, sliding-window rate limits, and security response headers
 
 ## Sample Output
 
 Check out a real research report generated by Anveshaka:
 
-📄 **[Sample Report: Effects of Creatine Supplementation](examples/sample_report_creatine_supplementation.md)** — A 24KB, multi-section report with executive summary, thematic analysis, inline citations, and references.
+📄 **[Sample Report: Effects of Creatine Supplementation](examples/sample_report_creatine_supplementation.md)** — A multi-section report with executive summary, thematic analysis, inline citations, and references.
 
 ## Setup
 
@@ -49,6 +43,7 @@ Check out a real research report generated by Anveshaka:
 
 - **Python 3.13+**
 - **[uv](https://docs.astral.sh/uv/)** — Python package manager
+- **Node.js 20+** (for `frontend/`)
 - **Tavily API Key** — [app.tavily.com](https://app.tavily.com)
 - **Google Gemini API Key** — [aistudio.google.com](https://aistudio.google.com)
 
@@ -59,8 +54,8 @@ Check out a real research report generated by Anveshaka:
 git clone https://github.com/AdetyaJamwal04/Anveshaka-The-One-Who-Investigates..git
 cd Anveshaka-The-One-Who-Investigates.
 
-# Install dependencies
-uv sync
+# Install Python runtime + dev dependencies (pytest, pyright, httpx, anyio)
+uv sync --dev
 ```
 
 ### Configuration
@@ -72,15 +67,24 @@ TAVILY_API_KEY=your_tavily_key_here
 GEMINI_API_KEY=your_gemini_key_here
 ```
 
-Optionally set the model (defaults to `gemini-3.5-flash-lite`):
+Optional runtime & security variables:
 
 ```env
 MODEL_NAME=gemini-3.5-flash-lite
+MAX_ROUNDS=2
+CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
+
+# Optional locally; required when K_SERVICE / ENVIRONMENT=production / REQUIRE_BACKEND_AUTH=true
+BACKEND_API_KEY=your_shared_secret
+RESEARCH_RATE_LIMIT=10
+REPORTS_RATE_LIMIT=60
+RATE_LIMIT_WINDOW_SECONDS=60
+MAX_CONCURRENT_RESEARCH=4
 ```
 
 ## Usage
 
-### 🚀 Production Web App (Next.js + FastAPI)
+### 🚀 Web App (Next.js 16 + FastAPI)
 
 1. **Start the backend server:**
 ```bash
@@ -90,10 +94,11 @@ uv run python -m uvicorn backend.api:app --host 127.0.0.1 --port 8000 --reload
 2. **Start the Next.js frontend:**
 ```bash
 cd frontend
+npm install
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) in your browser for the full Anveshaka research experience.
+Open [http://localhost:3000](http://localhost:3000) in your browser. If using `BACKEND_API_KEY`, set the same `BACKEND_API_KEY` (and optional `BACKEND_URL`) in `frontend/.env.local` so Next.js server-side proxies attach `X-API-Key` automatically.
 
 ---
 
@@ -104,48 +109,59 @@ Open [http://localhost:3000](http://localhost:3000) in your browser for the full
 uv run python backend/graph.py
 
 # Run via imperative loop (alternative)
-uv run python backend/main.py
+uv run python backend/main.py "Impact of quantum computing on cryptography"
 ```
 
-Reports are automatically saved to `reports/` with topic-based timestamped filenames.
+Reports are automatically saved to `reports/` (and indexed in `reports/dossiers.db`).
 
-### API Server
+### API Endpoints
 
-```bash
-uv run python -m uvicorn backend.api:app --host 127.0.0.1 --port 8000 --reload
-```
-
-#### Endpoints
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `GET` | `/health` | Health check |
-| `POST` | `/research` | Blocking research — returns full report |
-| `GET` | `/research/stream` | Real-time SSE stream with granular agent events |
-| `GET` | `/reports` | List all saved research reports |
-| `GET` | `/reports/{filename}` | Retrieve a specific report markdown |
+| Method | Endpoint | Auth Required | Description |
+|--------|----------|---------------|-------------|
+| `GET` | `/health` | No | Basic liveness check |
+| `GET` | `/health/live` | No | Timestamped container liveness probe |
+| `GET` | `/health/ready` | No | Verifies Gemini/Tavily keys & SQLite readiness |
+| `POST` | `/research` | When configured / prod | Blocking research run returning `{query, report, dossier_id}` |
+| `GET` | `/research/stream` | When configured / prod | Real-time SSE progress stream (`: ping` heartbeats) |
+| `GET` | `/reports` | When configured / prod | List saved dossiers sorted newest-first |
+| `GET` | `/reports/{filename}` | When configured / prod | Retrieve a specific dossier by ID or filename |
 
 #### POST /research
 
 ```bash
 curl -X POST http://127.0.0.1:8000/research \
   -H "Content-Type: application/json" \
+  -H "X-API-Key: $BACKEND_API_KEY" \
   -d '{"query": "Impact of quantum computing on cryptography"}'
 ```
 
 #### GET /research/stream (SSE)
 
 ```bash
-curl -N "http://127.0.0.1:8000/research/stream?query=Impact+of+quantum+computing+on+cryptography"
+curl -N -H "X-API-Key: $BACKEND_API_KEY" \
+  "http://127.0.0.1:8000/research/stream?query=Impact+of+quantum+computing+on+cryptography"
 ```
 
-## Testing
+## Verification & Testing
+
+### Backend (Pytest + Pyright)
 
 ```bash
 uv run pytest -v
+uv run pyright
 ```
 
-Tests cover pure-logic components (quality filtering, deduplication, knowledge store, coverage checks) without requiring external API keys.
+All backend tests mock external LLM/search network calls and run offline against isolated `tmp_path` stores (`105` tests passing, `0` Pyright errors).
+
+### Frontend (Jest + TypeScript + ESLint + Next Build)
+
+```bash
+cd frontend
+npm test -- --watchAll=false
+npm run typecheck
+npm run lint
+npm run build
+```
 
 ## Project Structure
 
@@ -156,56 +172,55 @@ Anveshaka/
 │   │   ├── query_synthesizer.py      # Stage 1 — Structured query analysis
 │   │   ├── subquestion_generator.py  # Stage 2 — Query decomposition
 │   │   ├── search_query_generator.py # Stage 3 — Diverse search query generation
-│   │   ├── search_executor.py        # Stage 4 — Tavily search + quality filtering
+│   │   ├── search_executor.py        # Stage 4 — Tavily + DDG Lite fallback & quality filter
 │   │   ├── content_processor.py      # Stage 5 — LLM evidence extraction
-│   │   ├── knowledge_store.py        # Stage 6 — In-memory evidence accumulator
-│   │   ├── reflection.py             # Stage 7 — Coverage evaluation + gap detection
-│   │   └── report_synthesizer.py     # Stage 8 — Final report generation
+│   │   ├── knowledge_store.py        # Stage 6 — Per-sub-question evidence accumulator
+│   │   ├── reflection.py             # Stage 7 — Coverage evaluation + gap verdicts
+│   │   └── report_synthesizer.py     # Stage 8 — Cited report synthesis + reference guard
 │   ├── models/
-│   │   └── model.py                  # Throttled Gemini LLM client
+│   │   └── model.py                  # Lazy ThrottledChat + loop-scoped async semaphores
 │   ├── schemas/
-│   │   └── schema.py                 # Pydantic data models
-│   ├── tests/
-│   │   ├── test_search_executor.py   # Quality filter unit tests
-│   │   ├── test_content_processor.py # Dedup logic tests
-│   │   ├── test_knowledge_store.py   # Knowledge store accessor tests
-│   │   ├── test_search_query_gen.py  # Coverage fill tests
-│   │   └── test_utils.py             # Slug generation tests
-│   ├── storage.py                    # SQLite persistence & metadata indexing
-├── api.py                        # FastAPI server with SSE streaming & health probes
-│   ├── graph.py                      # LangGraph state machine
-│   ├── main.py                       # CLI runner (imperative loop)
+│   │   └── schema.py                 # Pydantic v2 data models
+│   ├── tests/                        # 105 pytest unit & integration tests
+│   ├── api.py                        # FastAPI server (SSE, auth, rate limiting, security headers)
 │   ├── config.py                     # Environment config loader
-│   ├── utils.py                      # Filename and slug helpers
-├── frontend/                         # Next.js 15 App Router frontend
+│   ├── graph.py                      # LangGraph research workflow
+│   ├── main.py                       # Imperative CLI runner
+│   ├── storage.py                    # SQLite WAL dossier persistence & path containment
+│   └── utils.py                      # Filename and slug helpers
+├── frontend/                         # Next.js 16 App Router frontend
 │   ├── app/
-│   │   ├── page.tsx                  # Aurora landing page
-│   │   ├── research/page.tsx         # Live research dashboard
-│   │   ├── reports/page.tsx          # Permanent Dossier Archive with metrics
-│   │   ├── report/[id]/page.tsx      # Cited report viewer with ToC
-│   │   ├── layout.tsx                # Inter font & SEO layout
-│   │   └── globals.css               # Linear/Vercel dark design tokens
+│   │   ├── api/                      # Server-side proxies (/health, /reports, /reports/[filename], /research/stream)
+│   │   ├── page.tsx                  # Spatial Obsidian asymmetrical editorial landing view
+│   │   ├── research/page.tsx         # Calm 4-stage live research workspace
+│   │   ├── reports/page.tsx          # Research library search & export view
+│   │   ├── report/[id]/page.tsx      # Cited dossier reader with Outline ToC
+│   │   ├── layout.tsx                # Geist / Newsreader fonts & theme initialization
+│   │   └── globals.css               # Obsidian Glass & Mineral Quartz design tokens
 │   ├── components/
-│   │   ├── Navbar.tsx                # Glassmorphism navbar
-│   │   ├── PipelineTracker.tsx       # Live stage stepper
-│   │   ├── LiveActivity.tsx          # Real-time event log
-│   │   └── ResearchFacets.tsx        # Sub-question status cards
+│   │   ├── ExportPdfButton.tsx       # Isolated light-paper PDF exporter
+│   │   ├── Navbar.tsx                # Floating capsule navigation bar & mobile drawer
+│   │   ├── PipelineTracker.tsx       # Pure-calm 4-stage progress tracker
+│   │   ├── ThemeProvider.tsx         # Obsidian dark-default theme store
+│   │   └── ThemeToggle.tsx           # Light / System / Dark pill control
 │   ├── lib/
-│   │   ├── api.ts                    # Backend SSE & REST client
-│   │   └── types.ts                  # TypeScript types
+│   │   ├── api.ts                    # Frontend REST & SSE client (AbortSignal + error guards)
+│   │   ├── backend.ts                # Server-side proxy auth, URL helper, & edge rate limiter
+│   │   ├── format.ts                 # Title, date, slug, & markdown heading parsers
+│   │   └── types.ts                  # Shared TypeScript interfaces
 │   ├── apphosting.yaml               # Firebase App Hosting config
 │   ├── firebase.json                 # Firebase deployment config
-│   ├── .firebaseignore               # Firebase deployment ignore rules
-│   ├── .gcloudignore                 # Frontend Cloud Build ignore rules
+│   ├── next.config.ts                # Allowed origins & security response headers
 │   └── package.json
+├── Dockerfile                        # Non-root Python 3.13 container (uv.lock frozen, port 8080)
+├── docs/superpowers/                 # Implementation specs & plans
+├── project_audit/                    # Codebase audit reports & remediation ledgers
 ├── examples/
 │   └── sample_report_creatine_supplementation.md
 ├── assets/
-│   └── architecture.jpg              # Architecture diagram
-├── reports/                          # Saved markdown reports
-├── .gcloudignore                     # Backend Cloud Run ignore rules
-├── pyproject.toml                    # Python dependencies & pytest config
-└── .env                              # API keys
+│   └── architecture.jpg
+├── pyproject.toml                    # Python dependencies, pytest, and dependency groups
+└── pyrightconfig.json                # Scoped Pyright configuration for backend/
 ```
 
 ## Deployment
@@ -220,20 +235,21 @@ Anveshaka/
                                ▼
 ┌─────────────────────────────────────────────────────────────┐
 │               Frontend (Firebase App Hosting)               │
-│                   Next.js 15 SSR / Edge                     │
+│          Next.js 16 SSR / Route Handler Proxies             │
+│         (Attaches X-API-Key + Edge Stream Limiting)         │
 └──────────────────────────────┬──────────────────────────────┘
                                │ Server-Side Proxy (SSE Stream)
                                ▼
 ┌─────────────────────────────────────────────────────────────┐
 │                 Backend (Google Cloud Run)                  │
 │                     FastAPI + Uvicorn                       │
-│           (LangGraph + Gemini 3.5 + Tavily API)             │
+│         (LangGraph + Gemini + Tavily + BACKEND_API_KEY)     │
 └─────────────────────────────────────────────────────────────┘
 ```
 
 ### 1. Backend (Google Cloud Run)
 
-The FastAPI backend is containerized via the included `Dockerfile` and optimized for Google Cloud Run with serverless autoscaling and resilient SSE streaming (heartbeat pings prevent proxy disconnects):
+The backend `Dockerfile` installs frozen production dependencies from `uv.lock`, runs as non-root `appuser` with `--proxy-headers`, exposes port `8080`, and fails closed (`503`) if `BACKEND_API_KEY` is unset when `K_SERVICE` is present:
 
 1. **Authenticate and set project:**
    ```bash
@@ -246,11 +262,12 @@ The FastAPI backend is containerized via the included `Dockerfile` and optimized
    gcloud run deploy anveshaka-backend \
      --source . \
      --region us-central1 \
-     --port 8000 \
+     --port 8080 \
+     --timeout 300 \
      --allow-unauthenticated \
-     --set-env-vars="TAVILY_API_KEY=your_tavily_key,GEMINI_API_KEY=your_gemini_key,MODEL_NAME=gemini-3.5-flash-lite"
+     --set-env-vars="TAVILY_API_KEY=your_tavily_key,GEMINI_API_KEY=your_gemini_key,BACKEND_API_KEY=your_shared_secret,MODEL_NAME=gemini-3.5-flash-lite"
    ```
-   > The `.gcloudignore` file ensures `frontend/`, `.venv/`, and dev caches are excluded from the Cloud Build upload.
+   > `.gcloudignore` excludes `frontend/`, `.venv/`, `.env*`, and local dev caches from the Cloud Build context. Note: local SQLite/Markdown storage inside a container is ephemeral across instance restarts unless backed by external storage.
 
 3. **Copy the deployed Service URL:**
    ```
@@ -259,21 +276,22 @@ The FastAPI backend is containerized via the included `Dockerfile` and optimized
 
 ### 2. Frontend (Firebase App Hosting)
 
-The Next.js 15 frontend utilizes Server-Side Rendering (SSR) and API Route proxies, deployed via Firebase App Hosting:
-
 1. **Install Firebase CLI & login:**
    ```bash
    npm install -g firebase-tools
    firebase login
    ```
 
-2. **Configure backend URL in `frontend/apphosting.yaml`:**
+2. **Configure `BACKEND_URL` & Secret Manager `BACKEND_API_KEY` in `frontend/apphosting.yaml`:**
    ```yaml
    env:
      - variable: BACKEND_URL
        value: https://anveshaka-backend-xxxxxx.us-central1.run.app
        availability:
-         - BUILD
+         - RUNTIME
+     - variable: BACKEND_API_KEY
+       secret: BACKEND_API_KEY
+       availability:
          - RUNTIME
    ```
 
@@ -289,13 +307,13 @@ The Next.js 15 frontend utilizes Server-Side Rendering (SSR) and API Route proxi
 |-----------|-----------|
 | LLM | Google Gemini (via `langchain-google-genai`) |
 | Agent Orchestration | LangGraph |
-| Web Search | Tavily API |
-| Web Frontend | Next.js 15, React 19, Tailwind CSS |
+| Web Search | Tavily API + DuckDuckGo Lite fallback |
+| Web Frontend | Next.js 16, React 19, Tailwind CSS v4 |
 | API Framework | FastAPI + Uvicorn (SSE streaming) |
-| Data Validation | Pydantic v2 |
-| Package Management | uv |
+| Data Validation & Typing | Pydantic v2, Pyright, TypeScript |
+| Package Management & Testing | `uv`, Pytest, Jest + React Testing Library |
 
 ## License
 
-Distributed under the [MIT License](LICENSE). See `LICENSE` for more information.
+Distributed under the [MIT License](LICENSE). See `LICENSE` for more information.  
 Copyright (c) 2026 Adetya Jamwal.

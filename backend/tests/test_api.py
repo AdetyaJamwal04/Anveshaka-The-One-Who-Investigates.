@@ -256,3 +256,56 @@ def test_security_headers_and_cors_allowlist(client):
     assert preflight.headers.get("access-control-allow-origin") == "http://localhost:3000"
     allowed_methods = preflight.headers.get("access-control-allow-methods", "")
     assert "DELETE" not in allowed_methods
+
+
+@pytest.mark.anyio
+async def test_list_reports_sorts_mixed_db_and_loose_files_descending(client, isolated_api_store):
+    import os
+
+    store, reports_dir = isolated_api_store
+    await store.save_dossier(
+        ResearchRecord(
+            id="older_db",
+            query="Older DB report",
+            report_markdown="# Older DB",
+            created_at="2026-12-01T10:00:00",
+        )
+    )
+    loose_path = reports_dir / "newer_loose.md"
+    loose_path.write_text("# Newer Loose", encoding="utf-8")
+    future_ts = datetime(2026, 12, 8, 12, 0, 0).timestamp()
+    os.utime(loose_path, (future_ts, future_ts))
+
+    resp = client.get("/reports")
+    assert resp.status_code == 200
+    filenames = [item["filename"] for item in resp.json()]
+    assert filenames == ["newer_loose.md", "older_db.md"]
+
+
+def test_stream_research_reflect_emits_will_continue_respecting_max_rounds(client, monkeypatch):
+    from schemas.schema import SubQuestionVerdict
+
+    monkeypatch.setenv("MAX_ROUNDS", "1")
+
+    async def fake_astream(_payload, stream_mode="updates"):
+        yield {
+            "reflect": {
+                "round_num": 2,
+                "verdicts": [SubQuestionVerdict(sub_question_id="sq_1", verdict="needs_more", gap="x")],
+            }
+        }
+        yield {"report": {"report_markdown": "# Done", "dossier_id": "done_1"}}
+
+    monkeypatch.setattr(api.research_graph, "astream", fake_astream)
+    with client.stream("GET", "/research/stream?query=Quantum+computing+impact") as resp:
+        assert resp.status_code == 200
+        body = "".join(resp.iter_text())
+
+    events = [
+        json.loads(line.removeprefix("data: "))
+        for line in body.splitlines()
+        if line.startswith("data: ")
+    ]
+    reflect_events = [e for e in events if e.get("node") == "reflect"]
+    assert len(reflect_events) == 1
+    assert reflect_events[0]["will_continue"] is False

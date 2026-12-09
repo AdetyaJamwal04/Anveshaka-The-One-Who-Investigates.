@@ -119,15 +119,18 @@ class TestSearchEnhancements:
           <tr><td><a class="result-link" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fad.example.com%2Fpromo">Ad</a></td></tr>
           <tr><td><a class="result-link" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Farxiv.org%2Fabs%2F1234&amp;rut=abc">Quantum Paper</a></td></tr>
           <tr><td class="result-snippet">Short DDG snippet about quantum error correction benchmarks.</td></tr>
+          <tr><td><a class="result-link" href="//duckduckgo.com/l/?uddg=https%253A%252F%252Fnature.com%252Farticles%252Fs41586">Double Encoded</a></td></tr>
+          <tr><td class="result-snippet">Double encoded redirect target from DDG Lite HTML wrapper.</td></tr>
           <tr><td><a href="javascript:alert(1)" class="result-link">Bad Link</a></td></tr>
           <tr><td class="result-snippet">Should be ignored because scheme is unsafe.</td></tr>
         </table>
         """
         parsed = _parse_ddg_lite_html(html_page, max_results=5)
-        assert len(parsed) == 1
+        assert len(parsed) == 2
         assert parsed[0]["url"] == "https://arxiv.org/abs/1234"
         assert parsed[0]["title"] == "Quantum Paper"
         assert "quantum error correction" in parsed[0]["content"]
+        assert parsed[1]["url"] == "https://nature.com/articles/s41586"
 
     @pytest.mark.anyio
     async def test_search_fallback_triggers_when_primary_fails(self):

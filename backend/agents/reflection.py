@@ -1,4 +1,4 @@
-from typing import Dict, List
+from typing import Dict, List, cast
 from pydantic import BaseModel
 from agents.knowledge_store import KnowledgeStore
 from models.model import get_chat, invoke_with_retry
@@ -60,14 +60,17 @@ async def reflect(store: KnowledgeStore) -> List[SubQuestionVerdict]:
 
     raw_verdicts: List[SubQuestionVerdict] = []
     try:
-        result = await invoke_with_retry(
-            lambda: get_chat().with_structured_output(VerdictBatch).ainvoke(
-                [
-                    ("system", SYSTEM_PROMPT),
-                    ("user", user_prompt),
-                ]
+        result = cast(
+            VerdictBatch,
+            await invoke_with_retry(
+                lambda: get_chat().with_structured_output(VerdictBatch).ainvoke(
+                    [
+                        ("system", SYSTEM_PROMPT),
+                        ("user", user_prompt),
+                    ]
+                ),
+                label="reflection",
             ),
-            label="reflection",
         )
         raw_verdicts = result.verdicts
     except Exception:
@@ -95,13 +98,15 @@ async def reflect(store: KnowledgeStore) -> List[SubQuestionVerdict]:
         if sq.id in by_id:
             normalized.append(by_id[sq.id])
         else:
-            has_any = store.evidence_count(sq.id) > 0
+            has_enough = (
+                store.evidence_count(sq.id) >= 3 and store.unique_sources_count(sq.id) >= 2
+            )
             normalized.append(
                 SubQuestionVerdict(
                     sub_question_id=sq.id,
-                    verdict="sufficient" if has_any else "needs_more",
-                    gap="" if has_any else "No evidence collected for this sub-question.",
-                    suggested_angles=[] if has_any else [sq.text],
+                    verdict="sufficient" if has_enough else "needs_more",
+                    gap="" if has_enough else "Insufficient multi-source evidence collected for this sub-question.",
+                    suggested_angles=[] if has_enough else [sq.text],
                 )
             )
     return normalized

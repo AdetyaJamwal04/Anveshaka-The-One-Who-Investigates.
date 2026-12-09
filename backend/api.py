@@ -28,7 +28,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 import config
-from graph import app as research_graph
+from graph import _get_max_rounds, app as research_graph
 from storage import (
     get_default_reports_dir,
     get_dossier_store,
@@ -379,10 +379,16 @@ async def research_event_generator(query: str):
 
                     if "verdicts" in state_update:
                         verdicts = state_update["verdicts"]
-                        payload["verdicts"] = [
+                        verdict_items = [
                             {"sub_question_id": v.sub_question_id, "verdict": v.verdict}
                             for v in verdicts
                         ]
+                        payload["verdicts"] = verdict_items
+                        if node_name == "reflect":
+                            any_needs_more = any(v["verdict"] == "needs_more" for v in verdict_items)
+                            next_round = payload.get("round_num")
+                            within_budget = next_round is None or int(next_round) <= _get_max_rounds()
+                            payload["will_continue"] = bool(any_needs_more and within_budget)
 
                     if "report_markdown" in state_update:
                         final_payload = {
@@ -505,7 +511,15 @@ async def list_reports():
         print(f"[API] Error querying dossier store: {e}")
 
     summaries.extend(await asyncio.to_thread(_scan_loose_reports, REPORTS_DIR, seen_ids))
+    summaries.sort(key=_summary_modified_key, reverse=True)
     return summaries
+
+
+def _summary_modified_key(summary: ReportSummary) -> float:
+    try:
+        return datetime.fromisoformat(summary.modified.replace("Z", "+00:00")).timestamp()
+    except Exception:
+        return 0.0
 
 
 @app.get(

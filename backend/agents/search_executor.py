@@ -5,7 +5,7 @@ import re
 import urllib.parse
 import urllib.request
 from html.parser import HTMLParser
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional, cast
 from weakref import WeakKeyDictionary
 
 from tavily import AsyncTavilyClient
@@ -98,7 +98,7 @@ def _compute_authority_score(url: str, base_score: float = 0.5) -> float:
 
 
 def _is_low_quality_content(
-    content: str,
+    content: Optional[str],
     min_length: int = 200,
     max_link_coverage: float = 0.3,
     min_alpha_ratio: float = 0.6,
@@ -232,13 +232,21 @@ async def _execute_ddg_fallback(query: str, max_results: int = 5) -> List[Dict[s
     return await asyncio.to_thread(_fetch_sync)
 
 
+_SearchDepth = Literal["basic", "advanced", "fast", "ultra-fast"]
+_VALID_SEARCH_DEPTHS = ("basic", "advanced", "fast", "ultra-fast")
+
+
 async def _execute_single_query(
     query_string: str,
     max_results: int = 5,
     search_depth: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Execute search with primary Tavily provider and automated DuckDuckGo fallback."""
-    depth = search_depth or DEFAULT_SEARCH_DEPTH
+    raw_depth = search_depth or DEFAULT_SEARCH_DEPTH
+    depth: _SearchDepth = cast(
+        _SearchDepth,
+        raw_depth if raw_depth in _VALID_SEARCH_DEPTHS else "basic",
+    )
     raw_results: List[Dict[str, Any]] = []
 
     def _normalize_tavily(resp: Any) -> List[Dict[str, Any]]:

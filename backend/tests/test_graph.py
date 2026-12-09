@@ -49,7 +49,7 @@ async def test_report_node_fixes_rounds_executed_and_clears_dossier_id_on_save_e
             captured_records.append(record)
             return record.id
 
-    state = {"query": "Test query", "store": store, "sub_questions": [sq], "round_num": 2}
+    state: graph.ResearchState = {"query": "Test query", "store": store, "sub_questions": [sq], "round_num": 2}
 
     with patch("graph.synthesize_report", AsyncMock(return_value="# Report\nBody [1]")):
         with patch("graph.get_dossier_store", return_value=CapturingStore()):

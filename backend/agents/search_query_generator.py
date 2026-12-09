@@ -1,4 +1,4 @@
-from typing import Dict, List, Optional, Set
+from typing import Dict, List, Optional, Set, cast
 from pydantic import BaseModel
 from models.model import get_chat, invoke_with_retry
 from schemas.schema import SearchQuery, SubQuestion
@@ -82,14 +82,17 @@ async def _call_llm_for_search_queries(
         user_prompt += "\nAdditional context for this round of searching:\n\n" + "\n\n".join(extra_sections) + "\n"
 
     try:
-        result = await invoke_with_retry(
-            lambda: get_chat().with_structured_output(SearchQueryBatch).ainvoke(
-                [
-                    ("system", SYSTEM_PROMPT),
-                    ("user", user_prompt),
-                ]
+        result = cast(
+            SearchQueryBatch,
+            await invoke_with_retry(
+                lambda: get_chat().with_structured_output(SearchQueryBatch).ainvoke(
+                    [
+                        ("system", SYSTEM_PROMPT),
+                        ("user", user_prompt),
+                    ]
+                ),
+                label="search_query_generator",
             ),
-            label="search_query_generator",
         )
         return result.queries
     except Exception:

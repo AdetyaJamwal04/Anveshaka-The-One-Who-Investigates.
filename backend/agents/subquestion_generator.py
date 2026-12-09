@@ -1,4 +1,4 @@
-from typing import List
+from typing import List, cast
 from pydantic import BaseModel
 from models.model import get_chat, invoke_with_retry
 from schemas.schema import QuerySynthesis, SubQuestion
@@ -69,14 +69,17 @@ async def _call_llm_for_decomposition(synthesis: QuerySynthesis) -> List[_RawSub
         entities=", ".join(synthesis.entities) if synthesis.entities else "none provided",
     )
     try:
-        result = await invoke_with_retry(
-            lambda: get_chat().with_structured_output(SubQuestionList).ainvoke(
-                [
-                    ("system", SYSTEM_PROMPT),
-                    ("user", user_prompt),
-                ]
+        result = cast(
+            SubQuestionList,
+            await invoke_with_retry(
+                lambda: get_chat().with_structured_output(SubQuestionList).ainvoke(
+                    [
+                        ("system", SYSTEM_PROMPT),
+                        ("user", user_prompt),
+                    ]
+                ),
+                label="subquestion_generator",
             ),
-            label="subquestion_generator",
         )
         return result.sub_questions
     except Exception:

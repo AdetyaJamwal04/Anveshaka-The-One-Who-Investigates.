@@ -1,3 +1,4 @@
+from typing import Literal
 from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from agents.subquestion_generator import (
@@ -9,7 +10,7 @@ from agents.subquestion_generator import (
 from schemas.schema import QuerySynthesis
 
 
-def _make_synthesis(arch: str = "multi_question") -> QuerySynthesis:
+def _make_synthesis(arch: Literal["single_question", "multi_question"] = "multi_question") -> QuerySynthesis:
     return QuerySynthesis(
         original_query="Compare quantum and classical computing",
         intent="comparison",

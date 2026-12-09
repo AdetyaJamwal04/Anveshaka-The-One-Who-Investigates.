@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Optional, cast
 from models.model import get_chat, invoke_with_retry
 from schemas.schema import QuerySynthesis
 
@@ -70,14 +70,17 @@ async def synthesize_query(query: str) -> Optional[QuerySynthesis]:
     user_prompt = f"User Query:\n{clean_query}"
 
     try:
-        result = await invoke_with_retry(
-            lambda: get_chat().with_structured_output(QuerySynthesis).ainvoke(
-                [
-                    ("system", SYSTEM_PROMPT),
-                    ("user", user_prompt),
-                ]
+        result = cast(
+            Optional[QuerySynthesis],
+            await invoke_with_retry(
+                lambda: get_chat().with_structured_output(QuerySynthesis).ainvoke(
+                    [
+                        ("system", SYSTEM_PROMPT),
+                        ("user", user_prompt),
+                    ]
+                ),
+                label="query_synthesizer",
             ),
-            label="query_synthesizer",
         )
         if result is not None:
             result.original_query = clean_query

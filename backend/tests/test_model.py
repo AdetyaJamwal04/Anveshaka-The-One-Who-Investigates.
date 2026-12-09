@@ -7,6 +7,7 @@ from weakref import WeakKeyDictionary
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
+from pydantic import SecretStr
 from models.model import ThrottledChat, get_chat, get_loop_semaphore, invoke_with_retry
 
 
@@ -27,7 +28,7 @@ def test_get_loop_semaphore_isolates_across_event_loops():
 
 
 def test_throttled_chat_agenerate_over_10_tasks_across_event_loops():
-    instance = ThrottledChat(model="gemini-2.5-flash", api_key="test-key", max_retries=2)
+    instance = ThrottledChat(model="gemini-2.5-flash", api_key=SecretStr("test-key"), retries=2)
     fake_result = ChatResult(generations=[ChatGeneration(message=AIMessage(content="ok"))])
 
     async def run_batch():

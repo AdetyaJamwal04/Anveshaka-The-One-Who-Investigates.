@@ -7,6 +7,7 @@ authoritative, and beautifully formatted research report with inline citations.
 
 from typing import Dict, List, Tuple
 import asyncio  # kept for monkeypatch compatibility in tests if needed
+import re
 from agents.knowledge_store import KnowledgeStore
 from models.model import get_chat, invoke_with_retry
 
@@ -81,15 +82,28 @@ def _extract_text_content(content) -> str:
             if isinstance(p, str):
                 parts.append(p)
             elif isinstance(p, dict):
+                if p.get("type") == "thinking":
+                    continue
                 text = p.get("text")
                 if isinstance(text, str):
                     parts.append(text)
             else:
+                if getattr(p, "type", None) == "thinking":
+                    continue
                 text = getattr(p, "text", None)
                 if isinstance(text, str):
                     parts.append(text)
         return "".join(parts)
     return str(content)
+
+
+def _strip_out_of_range_citations(report_text: str, max_source_id: int) -> str:
+    """Remove hallucinated inline [N] markers outside 1..max_source_id while preserving links."""
+    return re.sub(
+        r"[ \t]*\[(\d+)\](?!\()",
+        lambda m: m.group(0) if 1 <= int(m.group(1)) <= max_source_id else "",
+        report_text,
+    )
 
 
 async def synthesize_report(query: str, store: KnowledgeStore) -> str:
@@ -125,6 +139,10 @@ async def synthesize_report(query: str, store: KnowledgeStore) -> str:
     report_text = _extract_text_content(response.content).strip()
     if not report_text:
         raise RuntimeError("LLM returned an empty report.")
+
+    if sorted_sources:
+        max_source_id = max(info[1] for _, info in sorted_sources)
+        report_text = _strip_out_of_range_citations(report_text, max_source_id)
 
     lowered = report_text.lower()
     if sorted_sources and "## references" not in lowered and "# references" not in lowered:

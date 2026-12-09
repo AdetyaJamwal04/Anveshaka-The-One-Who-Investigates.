@@ -1,4 +1,4 @@
-from graph import should_continue
+from graph import ResearchState, should_continue
 from schemas.schema import QuerySynthesis, SubQuestionVerdict
 
 def test_fast_track_bypasses_extra_rounds():
@@ -14,7 +14,7 @@ def test_fast_track_bypasses_extra_rounds():
         ambiguity_reason="",
     )
     
-    state = {
+    state: ResearchState = {
         "synthesis": synthesis,
         "round_num": 1,
         "verdicts": [SubQuestionVerdict(sub_question_id="sq_1", verdict="needs_more", gap="more examples", suggested_angles=[])],
@@ -36,7 +36,7 @@ def test_deep_track_iterates_when_gaps_exist():
         ambiguity_reason="",
     )
     
-    state = {
+    state: ResearchState = {
         "synthesis": synthesis,
         "round_num": 1,
         "verdicts": [SubQuestionVerdict(sub_question_id="sq_1", verdict="needs_more", gap="concurrency metrics", suggested_angles=[])],
@@ -47,7 +47,7 @@ def test_deep_track_iterates_when_gaps_exist():
 
 def test_stops_when_round_exceeds_max_rounds(monkeypatch):
     monkeypatch.setenv("MAX_ROUNDS", "2")
-    state = {
+    state: ResearchState = {
         "round_num": 3,
         "verdicts": [SubQuestionVerdict(sub_question_id="sq_1", verdict="needs_more", gap="x", suggested_angles=[])],
     }
@@ -56,7 +56,7 @@ def test_stops_when_round_exceeds_max_rounds(monkeypatch):
 
 def test_stops_when_all_sufficient(monkeypatch):
     monkeypatch.setenv("MAX_ROUNDS", "3")
-    state = {
+    state: ResearchState = {
         "round_num": 1,
         "verdicts": [SubQuestionVerdict(sub_question_id="sq_1", verdict="sufficient", gap="", suggested_angles=[])],
     }
@@ -75,7 +75,7 @@ def test_single_question_moderate_scope_continues_when_needs_more(monkeypatch):
         ambiguity=False,
         ambiguity_reason="",
     )
-    state = {
+    state: ResearchState = {
         "synthesis": synthesis,
         "round_num": 1,
         "verdicts": [SubQuestionVerdict(sub_question_id="sq_1", verdict="needs_more", gap="clinical trials", suggested_angles=[])],
@@ -85,7 +85,7 @@ def test_single_question_moderate_scope_continues_when_needs_more(monkeypatch):
 
 def test_invalid_max_rounds_env_uses_safe_default(monkeypatch):
     monkeypatch.setenv("MAX_ROUNDS", "invalid_int")
-    state = {
+    state: ResearchState = {
         "round_num": 2,
         "verdicts": [SubQuestionVerdict(sub_question_id="sq_1", verdict="needs_more", gap="x", suggested_angles=[])],
     }

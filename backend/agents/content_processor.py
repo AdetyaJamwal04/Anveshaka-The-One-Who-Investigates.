@@ -1,5 +1,5 @@
 import asyncio
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Dict, List, Optional, Set, Tuple, cast
 from pydantic import BaseModel
 from models.model import get_chat, invoke_with_retry
 from schemas.schema import Evidence, SearchResult, SubQuestion
@@ -76,14 +76,17 @@ async def _call_llm_for_evidence_extraction(
     )
 
     try:
-        result = await invoke_with_retry(
-            lambda: get_chat().with_structured_output(EvidenceBatch).ainvoke(
-                [
-                    ("system", SYSTEM_PROMPT),
-                    ("user", user_prompt),
-                ]
+        result = cast(
+            EvidenceBatch,
+            await invoke_with_retry(
+                lambda: get_chat().with_structured_output(EvidenceBatch).ainvoke(
+                    [
+                        ("system", SYSTEM_PROMPT),
+                        ("user", user_prompt),
+                    ]
+                ),
+                label="content_processor",
             ),
-            label="content_processor",
         )
         return result.evidence, source_map
     except Exception:
@@ -102,12 +105,15 @@ async def extract_evidence(
 
     async def _extract_for_sq(sq: SubQuestion) -> List[Evidence]:
         already_seen = (seen_urls_by_sq or {}).get(sq.id, set())
-        sq_results = [sr for sr in grouped.get(sq.id, []) if sr.url not in already_seen]
-        sq_results = _dedupe_by_url(sq_results)
+        sq_results = sorted(
+            (sr for sr in grouped.get(sq.id, []) if sr.url not in already_seen),
+            key=lambda r: r.score,
+            reverse=True,
+        )
+        sq_results = _dedupe_by_url(sq_results)[:6]
         if not sq_results:
             return []
 
-        sq_results = sorted(sq_results, key=lambda r: r.score, reverse=True)[:6]
         raw_evidence, source_map = await _call_llm_for_evidence_extraction(sq.text, sq_results)
 
         evidence_items: List[Evidence] = []

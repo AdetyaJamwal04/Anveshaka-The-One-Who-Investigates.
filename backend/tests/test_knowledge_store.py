@@ -2,6 +2,7 @@
 Unit tests for KnowledgeStore accessors, mutators, deduplication, and summaries.
 """
 
+from typing import Literal
 from agents.knowledge_store import KnowledgeStore
 from schemas.schema import Evidence, SearchQuery, SubQuestion
 
@@ -33,7 +34,11 @@ def _make_evidence(
     )
 
 
-def _make_query(sub_question_id: str, query_string: str = "test query", status: str = "executed") -> SearchQuery:
+def _make_query(
+    sub_question_id: str,
+    query_string: str = "test query",
+    status: Literal["pending", "executed", "failed"] = "executed",
+) -> SearchQuery:
     return SearchQuery(
         id=f"{sub_question_id}_q1",
         sub_question_id=sub_question_id,

@@ -4,6 +4,7 @@ import re
 from typing import Awaitable, Callable, Optional, Tuple, TypeVar
 from weakref import WeakKeyDictionary
 from langchain_google_genai import ChatGoogleGenerativeAI
+from pydantic import SecretStr
 import config
 
 T = TypeVar("T")
@@ -81,9 +82,9 @@ def get_chat() -> ThrottledChat:
     if _CHAT_INSTANCE is None or _CHAT_CONFIG != cfg:
         _CHAT_INSTANCE = ThrottledChat(
             model=active_model,
-            api_key=active_key,
-            max_retries=2,
-            timeout=120,
+            api_key=SecretStr(active_key) if active_key else None,
+            retries=2,
+            request_timeout=120,
         )
         _CHAT_CONFIG = cfg
     return _CHAT_INSTANCE

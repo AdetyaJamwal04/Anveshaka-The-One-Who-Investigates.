@@ -122,3 +122,28 @@ class TestExtractEvidence:
         assert len(prompt) < 10000
         _, source_map = _build_sources_block([results[-1]])
         assert len(source_map) == 1
+
+    @pytest.mark.anyio
+    async def test_extract_evidence_prefers_higher_score_before_url_dedupe(self):
+        sq = SubQuestion(id="sq_1", text="Rank check", priority=1, parent_intent="analysis")
+        results = [
+            SearchResult(search_query_id="q1", sub_question_id="sq_1", url="https://dup.com", title="Low", content="low body", score=0.2),
+            SearchResult(search_query_id="q2", sub_question_id="sq_1", url="https://dup.com", title="High", content="high body", score=0.95),
+        ]
+
+        captured_prompts = []
+
+        async def fake_ainvoke(messages):
+            captured_prompts.append(messages[1][1])
+            return EvidenceBatch(evidence=[_RawEvidence(source_id="src_1", claim="Chosen high")])
+
+        mock_structured = MagicMock()
+        mock_structured.ainvoke = AsyncMock(side_effect=fake_ainvoke)
+        mock_chat = MagicMock()
+        mock_chat.with_structured_output.return_value = mock_structured
+
+        with patch("agents.content_processor.get_chat", return_value=mock_chat):
+            evidence = await extract_evidence([sq], results)
+
+        assert "High" in captured_prompts[0]
+        assert evidence[0].source_title == "High"

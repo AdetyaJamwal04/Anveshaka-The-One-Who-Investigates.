@@ -64,7 +64,7 @@ class ResearchState(TypedDict, total=False):
 
 async def synthesize_node(state: ResearchState) -> dict:
     print("\n[Node: Synthesize] Analyzing original query...")
-    query = state["query"]
+    query = state.get("query", "")
     synthesis = await synthesize_query(query)
     if synthesis is None:
         print("  -> Warning: Query synthesis failed; using single-question fallback.")
@@ -84,7 +84,10 @@ async def synthesize_node(state: ResearchState) -> dict:
 
 async def decompose_node(state: ResearchState) -> dict:
     print("\n[Node: Decompose] Breaking down query into sub-questions...")
-    sqs = await generate_sub_questions(state["synthesis"])
+    synthesis = state.get("synthesis")
+    if synthesis is None:
+        raise ValueError("Missing query synthesis in state.")
+    sqs = await generate_sub_questions(synthesis)
     store = KnowledgeStore(sub_questions=sqs)
     print(f"  -> Generated {len(sqs)} sub-questions.")
     return {"sub_questions": sqs, "store": store, "round_num": 1}
@@ -99,14 +102,15 @@ async def generate_queries_node(state: ResearchState) -> dict:
     print("[Node: Generate Queries] Pivoting and creating search strings...")
 
     verdicts = state.get("verdicts", [])
-    store = state["store"]
+    sub_questions = state.get("sub_questions", [])
+    store = state.get("store") or KnowledgeStore(sub_questions=sub_questions)
 
     if round_num == 1:
-        search_queries = await generate_search_queries(state["sub_questions"], round_num=1)
+        search_queries = await generate_search_queries(sub_questions, round_num=1)
     else:
         weak_sqs = [
             sq
-            for sq in state["sub_questions"]
+            for sq in sub_questions
             if any(v.sub_question_id == sq.id and v.verdict == "needs_more" for v in verdicts)
         ]
         suggested_angles = {v.sub_question_id: v.suggested_angles for v in verdicts if v.verdict == "needs_more"}
@@ -124,20 +128,23 @@ async def generate_queries_node(state: ResearchState) -> dict:
 
 
 async def execute_searches_node(state: ResearchState) -> dict:
-    print(f"\n[Node: Search] Hitting web search API for {len(state['search_queries'])} queries...")
-    results = await execute_and_clean_searches(state["search_queries"])
-    executed = sum(1 for q in state["search_queries"] if getattr(q, "status", "failed") == "executed")
+    search_queries = state.get("search_queries", [])
+    print(f"\n[Node: Search] Hitting web search API for {len(search_queries)} queries...")
+    results = await execute_and_clean_searches(search_queries)
+    executed = sum(1 for q in search_queries if getattr(q, "status", "failed") == "executed")
     print(f"  -> Returned {len(results)} clean pages ({executed} queries successfully executed).")
     return {"search_results": results}
 
 
 async def extract_claims_node(state: ResearchState) -> dict:
     print("\n[Node: Extract] Parsing pages and extracting evidence claims...")
-    store = state["store"]
-    seen_urls_by_sq = {sq.id: store.seen_urls_for(sq.id) for sq in state["sub_questions"]}
+    sub_questions = state.get("sub_questions", [])
+    search_results = state.get("search_results", [])
+    store = state.get("store") or KnowledgeStore(sub_questions=sub_questions)
+    seen_urls_by_sq = {sq.id: store.seen_urls_for(sq.id) for sq in sub_questions}
     evidence = await extract_evidence(
-        state["sub_questions"],
-        state["search_results"],
+        sub_questions,
+        search_results,
         seen_urls_by_sq=seen_urls_by_sq,
     )
     store.add_evidence(evidence)
@@ -147,13 +154,14 @@ async def extract_claims_node(state: ResearchState) -> dict:
 
 async def reflect_node(state: ResearchState) -> dict:
     print("\n[Node: Reflect] Evaluating Knowledge Store coverage...")
-    verdicts = await reflect(state["store"])
+    store = state.get("store") or KnowledgeStore(sub_questions=state.get("sub_questions", []))
+    verdicts = await reflect(store)
     weak = [v for v in verdicts if v.verdict == "needs_more"]
     if weak:
         print(f"  -> Identified {len(weak)} sub-questions lacking sufficient evidence.")
     else:
         print("  -> All sub-questions have sufficient evidence!")
-    return {"verdicts": verdicts, "round_num": state["round_num"] + 1}
+    return {"verdicts": verdicts, "round_num": state.get("round_num", 1) + 1}
 
 
 def should_continue(state: ResearchState) -> str:
@@ -179,27 +187,29 @@ async def report_node(state: ResearchState) -> dict:
     print("\n============================================================")
     print("  Final Report Synthesis")
     print("============================================================")
-    store = state["store"]
+    sub_questions = state.get("sub_questions", [])
+    store = state.get("store") or KnowledgeStore(sub_questions=sub_questions)
+    query = state.get("query", "")
     print(f"[Node: Report] Generating detailed markdown report from {len(store.evidence)} claims...")
-    report = await synthesize_report(state["query"], store)
+    report = await synthesize_report(query, store)
 
     synthesis = state.get("synthesis")
     entities = synthesis.entities if synthesis else []
-    sub_questions = [sq.text for sq in state.get("sub_questions", [])]
+    sub_question_texts = [sq.text for sq in sub_questions]
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    topic_slug = slugify_topic(state["query"], entities)
+    topic_slug = slugify_topic(query, entities)
     dossier_id = f"{topic_slug}_{timestamp}"
     words = len(report.split())
 
     record = ResearchRecord(
         id=dossier_id,
-        query=state["query"],
+        query=query,
         report_markdown=report,
         intent=synthesis.intent if synthesis else "research",
         architecture=synthesis.query_architecture if synthesis else "multi_question",
         scope=synthesis.scope if synthesis else "moderate",
         entities=entities,
-        sub_questions=sub_questions,
+        sub_questions=sub_question_texts,
         sources_count=len(set(e.source_url for e in store.evidence)),
         claims_count=len(store.evidence),
         rounds_executed=max(1, state.get("round_num", 1) - 1),

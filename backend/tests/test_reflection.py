@@ -56,3 +56,26 @@ async def test_reflect_normalizes_omitted_and_hallucinated_verdicts():
     assert set(by_id.keys()) == {"sq_1", "sq_2"}
     assert by_id["sq_1"].verdict == "sufficient"
     assert by_id["sq_2"].verdict == "needs_more"
+
+
+@pytest.mark.anyio
+async def test_reflect_omitted_fallback_requires_three_claims_and_two_sources():
+    store = KnowledgeStore([_make_sq("sq_low"), _make_sq("sq_high")])
+    store.add_evidence([
+        Evidence(sub_question_id="sq_low", claim="Single claim", source_url="https://only.com", source_title="Only"),
+        Evidence(sub_question_id="sq_high", claim="Claim A", source_url="https://a.com", source_title="A"),
+        Evidence(sub_question_id="sq_high", claim="Claim B", source_url="https://a.com", source_title="A"),
+        Evidence(sub_question_id="sq_high", claim="Claim C", source_url="https://b.com", source_title="B"),
+    ])
+
+    mock_structured = MagicMock()
+    mock_structured.ainvoke = AsyncMock(return_value=VerdictBatch(verdicts=[]))
+    mock_chat = MagicMock()
+    mock_chat.with_structured_output.return_value = mock_structured
+
+    with patch("agents.reflection.get_chat", return_value=mock_chat):
+        verdicts = await reflect(store)
+
+    by_id = {v.sub_question_id: v for v in verdicts}
+    assert by_id["sq_low"].verdict == "needs_more"
+    assert by_id["sq_high"].verdict == "sufficient"

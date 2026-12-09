@@ -39,6 +39,21 @@ describe("REST API client", () => {
     await expect(healthCheck()).resolves.toEqual({ status: "ok" });
     await expect(getReport("a.md")).resolves.toEqual({ filename: "a.md", content: "# Hi" });
   });
+
+  it("forwards AbortSignal to listReports and getReport fetch calls", async () => {
+    const controller = new AbortController();
+    const mockFetch = jest
+      .fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => [] })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ filename: "a.md", content: "# Hi" }) });
+    global.fetch = mockFetch as unknown as typeof fetch;
+
+    await listReports(controller.signal);
+    await getReport("a.md", controller.signal);
+
+    expect((mockFetch.mock.calls[0][1] as RequestInit).signal).toBe(controller.signal);
+    expect((mockFetch.mock.calls[1][1] as RequestInit).signal).toBe(controller.signal);
+  });
 });
 
 describe("streamResearch SSE client", () => {

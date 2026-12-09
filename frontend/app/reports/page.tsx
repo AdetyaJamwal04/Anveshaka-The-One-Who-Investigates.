@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -22,43 +22,55 @@ export default function ReportsArchivePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const refreshAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    let active = true;
-    listReports()
+    const controller = new AbortController();
+    listReports(controller.signal)
       .then((data) => {
-        if (active) {
+        if (!controller.signal.aborted) {
           setReports(data);
           setLoading(false);
         }
       })
       .catch(() => {
-        if (active) {
+        if (!controller.signal.aborted) {
           setError("Unable to reach the report library right now.");
           setLoading(false);
         }
       });
     return () => {
-      active = false;
+      controller.abort();
+      refreshAbortRef.current?.abort();
     };
   }, []);
 
   const handleRefresh = async () => {
+    refreshAbortRef.current?.abort();
+    const controller = new AbortController();
+    refreshAbortRef.current = controller;
     setLoading(true);
     setError(null);
     try {
-      const data = await listReports();
-      setReports(data);
+      const data = await listReports(controller.signal);
+      if (!controller.signal.aborted) {
+        setReports(data);
+      }
     } catch {
-      setError("Unable to reach the report library right now.");
+      if (!controller.signal.aborted) {
+        setError("Unable to reach the report library right now.");
+      }
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) {
+        setLoading(false);
+      }
     }
   };
 
   const filteredReports = useMemo(() => {
-    if (!searchQuery.trim()) return reports;
-    const q = searchQuery.toLowerCase();
+    const trimmed = searchQuery.trim();
+    if (!trimmed) return reports;
+    const q = trimmed.toLowerCase();
     return reports.filter(
       (r) =>
         (r.query || "").toLowerCase().includes(q) ||

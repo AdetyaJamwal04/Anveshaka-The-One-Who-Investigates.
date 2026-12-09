@@ -132,7 +132,8 @@ function ResearchConsole() {
         break;
       case "reflect": {
         const needsMore = event.verdicts?.some((v) => v.verdict === "needs_more");
-        if (needsMore) {
+        const shouldContinue = Boolean(needsMore) && event.will_continue !== false;
+        if (shouldContinue) {
           setStages(setStageCursor("Searching"));
           setStatusText("Filling evidence gaps with a follow-up search...");
         } else {

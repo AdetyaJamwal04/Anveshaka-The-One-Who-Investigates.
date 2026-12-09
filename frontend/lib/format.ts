@@ -66,7 +66,7 @@ function scanMarkdownHeadings(markdown: string): Array<HeadingEntry & { line: nu
     }
     if (inFence) continue;
 
-    const match = line.match(/^(#{1,3})\s+(.+?)\s*#*$/);
+    const match = line.match(/^(#{1,3})\s+(.+?)(?:\s+#+)?\s*$/);
     if (!match) continue;
 
     const level = match[1].length;

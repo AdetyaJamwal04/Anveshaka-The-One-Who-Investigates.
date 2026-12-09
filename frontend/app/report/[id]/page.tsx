@@ -54,22 +54,22 @@ export default function ReportViewerPage() {
   const [shared, setShared] = useState(false);
 
   useEffect(() => {
-    let active = true;
-    getReport(filename)
+    const controller = new AbortController();
+    getReport(filename, controller.signal)
       .then((data) => {
-        if (active) {
+        if (!controller.signal.aborted) {
           setReport(data);
           setLoading(false);
         }
       })
       .catch(() => {
-        if (active) {
+        if (!controller.signal.aborted) {
           setError("Report could not be found in the library.");
           setLoading(false);
         }
       });
     return () => {
-      active = false;
+      controller.abort();
     };
   }, [filename]);
 

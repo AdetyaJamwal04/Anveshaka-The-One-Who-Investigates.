@@ -153,16 +153,29 @@ describe("Frontend Pages Integration", () => {
     });
     expect(screen.getByText("Verifying").closest("[aria-current='step']")).not.toBeNull();
 
-    // reflect needs_more loops Verifying back to Searching
+    // reflect needs_more loops Verifying back to Searching when budget allows
     act(() => {
       capturedOnEvent?.({
         node: "reflect",
         stage: "Reflect",
         status: "completed",
+        will_continue: true,
         verdicts: [{ sub_question_id: "sq_1", verdict: "needs_more" }],
       });
     });
     expect(screen.getByText("Searching").closest("[aria-current='step']")).not.toBeNull();
+
+    // Final-round reflect with will_continue: false advances straight to Writing
+    act(() => {
+      capturedOnEvent?.({
+        node: "reflect",
+        stage: "Reflect",
+        status: "completed",
+        will_continue: false,
+        verdicts: [{ sub_question_id: "sq_1", verdict: "needs_more" }],
+      });
+    });
+    expect(screen.getByText("Writing").closest("[aria-current='step']")).not.toBeNull();
 
     // END with report & dossier_id
     act(() => {
@@ -264,7 +277,7 @@ describe("Frontend Pages Integration", () => {
       expect(screen.getByRole("heading", { level: 1, name: "100% Renewable Grid Analysis" })).toBeInTheDocument();
     });
 
-    expect(getReportMock).toHaveBeenCalledWith("100%_test.md");
+    expect(getReportMock).toHaveBeenCalledWith("100%_test.md", expect.any(AbortSignal));
     const tocLink = screen.getByRole("link", { name: "Storage Economics" });
     expect(tocLink).toHaveAttribute("href", "#storage-economics");
     expect(container.querySelector("#storage-economics")).not.toBeNull();

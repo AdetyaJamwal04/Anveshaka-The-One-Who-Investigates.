@@ -57,4 +57,13 @@ describe("slugifyHeading and extractMarkdownHeadings", () => {
     ]);
     expect(slugifyHeading("**Executive** `Summary`")).toBe("executive-summary");
   });
+
+  it("preserves trailing hashes attached to words (e.g. C#) while stripping CommonMark closing hashes", () => {
+    const md = ["## C#", "## F# Runtime ##", "## Overview ###"].join("\n");
+    expect(extractMarkdownHeadings(md)).toEqual([
+      { id: "c", text: "C#", level: 2 },
+      { id: "f-runtime", text: "F# Runtime", level: 2 },
+      { id: "overview", text: "Overview", level: 2 },
+    ]);
+  });
 });

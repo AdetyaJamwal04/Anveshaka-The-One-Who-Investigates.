@@ -50,6 +50,7 @@ export interface SSEEvent {
   source_count?: number;
   round_num?: number;
   verdicts?: Verdict[];
+  will_continue?: boolean;
   report?: string;
   dossier_id?: string;
   error?: string;

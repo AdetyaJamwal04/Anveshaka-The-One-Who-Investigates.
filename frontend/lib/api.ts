@@ -14,8 +14,8 @@ export async function healthCheck(): Promise<{ status: string }> {
   return res.json();
 }
 
-export async function listReports(): Promise<ReportSummary[]> {
-  const res = await fetch(`${API_BASE}/reports`, { cache: "no-store" });
+export async function listReports(signal?: AbortSignal): Promise<ReportSummary[]> {
+  const res = await fetch(`${API_BASE}/reports`, { cache: "no-store", signal });
   if (!res.ok) throw new Error("Failed to fetch reports");
   const data = await res.json();
   if (!Array.isArray(data)) {
@@ -24,9 +24,10 @@ export async function listReports(): Promise<ReportSummary[]> {
   return data;
 }
 
-export async function getReport(filename: string): Promise<ReportDetail> {
+export async function getReport(filename: string, signal?: AbortSignal): Promise<ReportDetail> {
   const res = await fetch(`${API_BASE}/reports/${encodeURIComponent(filename)}`, {
     cache: "no-store",
+    signal,
   });
   if (!res.ok) throw new Error("Report not found");
   return res.json();

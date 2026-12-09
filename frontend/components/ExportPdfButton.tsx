@@ -194,6 +194,10 @@ function applyPrintStyles(el: HTMLElement) {
     (code as HTMLElement).style.cssText =
       "font-family: monospace; background-color: #f1f5f9; color: #0f172a; font-size: 9.5px; padding: 1px 4px; border-radius: 3px;";
   });
+  el.querySelectorAll("pre > code").forEach((code) => {
+    (code as HTMLElement).style.cssText =
+      "font-family: monospace; background-color: transparent; color: #0f172a; font-size: 9px; padding: 0; border-radius: 0;";
+  });
   el.querySelectorAll("img").forEach((img) => {
     (img as HTMLElement).style.cssText = "max-width: 100%; height: auto;";
   });

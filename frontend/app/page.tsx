@@ -30,18 +30,18 @@ export default function LandingPage() {
   const [totalReportsCount, setTotalReportsCount] = useState(0);
 
   useEffect(() => {
-    let active = true;
-    listReports()
+    const controller = new AbortController();
+    listReports(controller.signal)
       .then((data) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         setTotalReportsCount(data.length);
         setRecentReports(data.slice(0, 2));
       })
       .catch(() => {
-        // Silently ignore when backend is offline on landing
+        // Silently ignore when aborted or backend is offline on landing
       });
     return () => {
-      active = false;
+      controller.abort();
     };
   }, []);
 

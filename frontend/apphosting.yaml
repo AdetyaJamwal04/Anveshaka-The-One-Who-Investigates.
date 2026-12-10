@@ -1,15 +1,16 @@
-# Settings for Backend (on Cloud Run).
-# See https://firebase.google.com/docs/app-hosting/configure#cloud-run
+# Settings for Firebase App Hosting backend (Cloud Run under the hood).
+# See https://firebase.google.com/docs/app-hosting/configure
 runConfig:
   minInstances: 0
-  # maxInstances: 100
-  # concurrency: 80
-  # cpu: 1
-  # memoryMiB: 512
+  maxInstances: 1
+  concurrency: 80
+  cpu: 1
+  memoryMiB: 512
 
-# Environment variables and secrets.
-# See https://firebase.google.com/docs/app-hosting/configure#secret-parameters
-# Grant access to secrets in Cloud Secret Manager (recommended before public deploy):
+# Server-side runtime environment variables and Secret Manager bindings.
+# Grant access to secrets after creating them in Cloud Secret Manager:
+#   firebase apphosting:secrets:set BACKEND_API_KEY
+#
 #   - variable: BACKEND_API_KEY
 #     secret: BACKEND_API_KEY
 #     availability:
@@ -17,6 +18,6 @@ runConfig:
 
 env:
   - variable: BACKEND_URL
-    value: https://anveshaka-backend-799158741877.us-central1.run.app
+    value: https://REPLACE-WITH-CLOUD-RUN-URL.run.app
     availability:
       - RUNTIME

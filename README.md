@@ -76,6 +76,7 @@ CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
 
 # Optional locally; required when K_SERVICE / ENVIRONMENT=production / REQUIRE_BACKEND_AUTH=true
 BACKEND_API_KEY=your_shared_secret
+DOSSIER_STORE=sqlite
 RESEARCH_RATE_LIMIT=10
 REPORTS_RATE_LIMIT=60
 RATE_LIMIT_WINDOW_SECONDS=60
@@ -249,25 +250,27 @@ Anveshaka/
 
 ### 1. Backend (Google Cloud Run)
 
-The backend `Dockerfile` installs frozen production dependencies from `uv.lock`, runs as non-root `appuser` with `--proxy-headers`, exposes port `8080`, and fails closed (`503`) if `BACKEND_API_KEY` is unset when `K_SERVICE` is present:
+The backend `Dockerfile` installs frozen production dependencies from `uv.lock` (tracked in Git via `!uv.lock` in `.gitignore`), runs as non-root `appuser` with `--proxy-headers`, exposes port `8080`, and fails closed (`503`) if `BACKEND_API_KEY` is unset when `K_SERVICE` is present.
 
-1. **Authenticate and set project:**
+1. **Authenticate and set your new GCP project:**
    ```bash
    gcloud auth login
    gcloud config set project YOUR_PROJECT_ID
    ```
 
-2. **Deploy from repository root:**
+2. **Deploy from repository root (with Firestore free-tier persistence enabled):**
    ```bash
    gcloud run deploy anveshaka-backend \
      --source . \
      --region us-central1 \
      --port 8080 \
      --timeout 300 \
+     --min-instances 0 \
+     --max-instances 1 \
      --allow-unauthenticated \
-     --set-env-vars="TAVILY_API_KEY=your_tavily_key,GEMINI_API_KEY=your_gemini_key,BACKEND_API_KEY=your_shared_secret,MODEL_NAME=gemini-3.5-flash-lite"
+     --set-env-vars="TAVILY_API_KEY=your_tavily_key,GEMINI_API_KEY=your_gemini_key,BACKEND_API_KEY=your_shared_secret,DOSSIER_STORE=firestore,MODEL_NAME=gemini-3.5-flash-lite"
    ```
-   > `.gcloudignore` excludes `frontend/`, `.venv/`, `.env*`, and local dev caches from the Cloud Build context. Note: local SQLite/Markdown storage inside a container is ephemeral across instance restarts unless backed by external storage.
+   > `.gcloudignore` excludes `frontend/`, `.venv/`, `.env*`, and local dev caches from Cloud Build. Setting `DOSSIER_STORE=firestore` persists dossiers in Google Cloud Firestore (Always Free tier) instead of ephemeral container disk.
 
 3. **Copy the deployed Service URL:**
    ```

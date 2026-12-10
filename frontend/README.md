@@ -55,7 +55,7 @@ npm run build
 
 Configured via `apphosting.yaml` and `firebase.json`:
 
-1. Set runtime environment variables / Cloud Secret Manager bindings in `apphosting.yaml`:
+1. Link your Firebase project (`firebase use --add`) and update `apphosting.yaml` with the live Cloud Run URL:
    ```yaml
    env:
      - variable: BACKEND_URL

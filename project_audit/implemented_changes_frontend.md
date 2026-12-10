@@ -86,3 +86,10 @@
 - **Proxy Hardening & Security Headers:** Centralized server-side `X-API-Key` forwarding and edge stream rate limiting in `frontend/lib/backend.ts`, rejected bare `.` report IDs, restricted `apphosting.yaml` `BACKEND_URL` to `RUNTIME`, and added security headers in `next.config.ts`.
 - **Deferred Minor Items Resolved:** Wired `AbortSignal` into `listReports` / `getReport` across pages, handled `will_continue` cleanly on final-round `reflect`, trimmed library search queries, fixed CommonMark `## C#` heading parsing (`lib/format.ts`), and scoped `pre > code` PDF styles (`ExportPdfButton.tsx`).
 - **Updated Verification Snapshot:** `npm test -- --watchAll=false` -> **`8 suites, 31 tests passed`**; `tsc --noEmit` -> **`0` errors**; `eslint` -> **`0` errors, 0 warnings**; `npm run build` -> exit **`0`**.
+
+---
+
+## Live Firebase App Hosting Deployment & E2E Pass (`anveshaka-app-261211`)
+
+- **Local Full-Stack E2E Browser Verification:** Verified `/` (`Recent Briefings`), `/reports`, and `/report/[id]` (`Algorithmic trading and equity market liquidity` + Outline) against authenticated local backend (`BACKEND_API_KEY`), with zero failed `/api/*` requests and zero console errors.
+- **Firebase App Hosting Rollout (`frontend/apphosting.yaml`, `frontend/.firebaserc`):** Bound `BACKEND_URL` (`https://anveshaka-backend-1037044579329.us-central1.run.app`), Secret Manager `BACKEND_API_KEY` (`apphosting:secrets:grantaccess`), `minInstances: 0`, and `maxInstances: 1`; deployed live at `https://anveshaka-frontend--anveshaka-app-261211.us-central1.hosted.app` (`GET /` -> `200`, `GET /api/health` -> `200`, `GET /api/reports` -> `200 []`, security headers `nosniff`/`DENY`).

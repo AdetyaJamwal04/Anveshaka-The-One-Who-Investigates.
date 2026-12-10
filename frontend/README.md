@@ -53,19 +53,32 @@ npm run build
 
 ## Deployment (Firebase App Hosting)
 
-Configured via `apphosting.yaml` and `firebase.json`:
+**Live URL:** `https://anveshaka-frontend--anveshaka-app-261211.us-central1.hosted.app` (Project `anveshaka-app-261211`, region `us-central1`).
 
-1. Link your Firebase project (`firebase use --add`) and update `apphosting.yaml` with the live Cloud Run URL:
+Configured via `apphosting.yaml`, `.firebaserc`, and `firebase.json`:
+
+1. Configure `runConfig` (`minInstances: 0`, `maxInstances: 1`), `BACKEND_URL`, and Secret Manager `BACKEND_API_KEY` in `apphosting.yaml`:
    ```yaml
+   runConfig:
+     minInstances: 0
+     maxInstances: 1
+     concurrency: 80
+     cpu: 1
+     memoryMiB: 512
+
    env:
      - variable: BACKEND_URL
-       value: https://anveshaka-backend-xxxxxx.us-central1.run.app
+       value: https://anveshaka-backend-1037044579329.us-central1.run.app
+       availability:
+         - RUNTIME
+     - variable: BACKEND_API_KEY
+       secret: BACKEND_API_KEY
        availability:
          - RUNTIME
    ```
-   Uncomment and configure the `BACKEND_API_KEY` secret block in `apphosting.yaml` once registered in GCP Secret Manager (`firebase apphosting:secrets:set BACKEND_API_KEY`).
 
-2. Deploy with the Firebase CLI:
+2. Grant App Hosting secret access and deploy:
    ```bash
-   firebase deploy
+   firebase apphosting:secrets:grantaccess BACKEND_API_KEY --project=anveshaka-app-261211 --location=us-central1 --backend=anveshaka-frontend
+   firebase deploy --only apphosting --project=anveshaka-app-261211
    ```

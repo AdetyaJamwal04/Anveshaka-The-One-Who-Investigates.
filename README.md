@@ -152,7 +152,7 @@ uv run pytest -v
 uv run pyright
 ```
 
-All backend tests mock external LLM/search network calls and run offline against isolated `tmp_path` stores (`105` tests passing, `0` Pyright errors).
+All backend tests mock external LLM/search network calls and run offline against isolated stores (`107` tests passing, `0` Pyright errors).
 
 ### Frontend (Jest + TypeScript + ESLint + Next Build)
 
@@ -182,12 +182,12 @@ Anveshaka/
 │   │   └── model.py                  # Lazy ThrottledChat + loop-scoped async semaphores
 │   ├── schemas/
 │   │   └── schema.py                 # Pydantic v2 data models
-│   ├── tests/                        # 105 pytest unit & integration tests
+│   ├── tests/                        # 107 pytest unit & integration tests
 │   ├── api.py                        # FastAPI server (SSE, auth, rate limiting, security headers)
 │   ├── config.py                     # Environment config loader
 │   ├── graph.py                      # LangGraph research workflow
 │   ├── main.py                       # Imperative CLI runner
-│   ├── storage.py                    # SQLite WAL dossier persistence & path containment
+│   ├── storage.py                    # SQLite WAL (local) & Cloud Firestore (Cloud Run) persistence
 │   └── utils.py                      # Filename and slug helpers
 ├── frontend/                         # Next.js 16 App Router frontend
 │   ├── app/
@@ -209,11 +209,13 @@ Anveshaka/
 │   │   ├── backend.ts                # Server-side proxy auth, URL helper, & edge rate limiter
 │   │   ├── format.ts                 # Title, date, slug, & markdown heading parsers
 │   │   └── types.ts                  # Shared TypeScript interfaces
+│   ├── .firebaserc                   # Active Firebase project binding (anveshaka-app-261211)
 │   ├── apphosting.yaml               # Firebase App Hosting config
 │   ├── firebase.json                 # Firebase deployment config
 │   ├── next.config.ts                # Allowed origins & security response headers
 │   └── package.json
 ├── Dockerfile                        # Non-root Python 3.13 container (uv.lock frozen, port 8080)
+├── uv.lock                           # Locked Python dependencies tracked for Cloud Build
 ├── docs/superpowers/                 # Implementation specs & plans
 ├── project_audit/                    # Codebase audit reports & remediation ledgers
 ├── examples/
@@ -225,6 +227,12 @@ Anveshaka/
 ```
 
 ## Deployment
+
+### Live Production Environment
+- **GCP / Firebase Project:** `anveshaka-app-261211` (`us-central1`)
+- **Frontend (Firebase App Hosting):** `https://anveshaka-frontend--anveshaka-app-261211.us-central1.hosted.app`
+- **Backend (Google Cloud Run):** `https://anveshaka-backend-1037044579329.us-central1.run.app`
+- **Persistence & Guardrails:** Cloud Firestore `(default)` Native free tier (`DOSSIER_STORE=firestore`), Secret Manager bindings (`GEMINI_API_KEY`, `TAVILY_API_KEY`, `BACKEND_API_KEY`), `minInstances=0` / `maxInstances=1`, and a monthly `100 INR` billing budget alert (`50%`, `90%`, `100%` actual + `100%` forecasted).
 
 ### Architecture
 
@@ -244,52 +252,65 @@ Anveshaka/
 ┌─────────────────────────────────────────────────────────────┐
 │                 Backend (Google Cloud Run)                  │
 │                     FastAPI + Uvicorn                       │
-│         (LangGraph + Gemini + Tavily + BACKEND_API_KEY)     │
+│   (LangGraph + Gemini + Tavily + Firestore + BACKEND_API_KEY)│
 └─────────────────────────────────────────────────────────────┘
 ```
 
-### 1. Backend (Google Cloud Run)
+### 1. Backend (Google Cloud Run + Firestore + Secret Manager)
 
 The backend `Dockerfile` installs frozen production dependencies from `uv.lock` (tracked in Git via `!uv.lock` in `.gitignore`), runs as non-root `appuser` with `--proxy-headers`, exposes port `8080`, and fails closed (`503`) if `BACKEND_API_KEY` is unset when `K_SERVICE` is present.
 
-1. **Authenticate and set your new GCP project:**
+1. **Authenticate and configure project / Firestore / Secret Manager:**
    ```bash
    gcloud auth login
-   gcloud config set project YOUR_PROJECT_ID
+   gcloud config set project anveshaka-app-261211
+   gcloud firestore databases create --location=us-central1 --type=firestore-native
    ```
+   Create `GEMINI_API_KEY`, `TAVILY_API_KEY`, and `BACKEND_API_KEY` in GCP Secret Manager and grant `roles/datastore.user` + `roles/secretmanager.secretAccessor` to the Cloud Run runtime service account.
 
-2. **Deploy from repository root (with Firestore free-tier persistence enabled):**
+2. **Deploy from repository root:**
    ```bash
    gcloud run deploy anveshaka-backend \
+     --project=anveshaka-app-261211 \
      --source . \
      --region us-central1 \
      --port 8080 \
      --timeout 300 \
      --min-instances 0 \
      --max-instances 1 \
+     --cpu 1 \
+     --memory 512Mi \
      --allow-unauthenticated \
-     --set-env-vars="TAVILY_API_KEY=your_tavily_key,GEMINI_API_KEY=your_gemini_key,BACKEND_API_KEY=your_shared_secret,DOSSIER_STORE=firestore,MODEL_NAME=gemini-3.5-flash-lite"
+     --set-env-vars="DOSSIER_STORE=firestore,ENVIRONMENT=production,MODEL_NAME=gemini-3.5-flash-lite" \
+     --set-secrets="GEMINI_API_KEY=GEMINI_API_KEY:latest,TAVILY_API_KEY=TAVILY_API_KEY:latest,BACKEND_API_KEY=BACKEND_API_KEY:latest"
    ```
-   > `.gcloudignore` excludes `frontend/`, `.venv/`, `.env*`, and local dev caches from Cloud Build. Setting `DOSSIER_STORE=firestore` persists dossiers in Google Cloud Firestore (Always Free tier) instead of ephemeral container disk.
-
-3. **Copy the deployed Service URL:**
-   ```
-   Service URL: https://anveshaka-backend-xxxxxx.us-central1.run.app
-   ```
+   > `.gcloudignore` excludes `frontend/`, `.venv/`, `.env*`, audit caches, and local dev files from Cloud Build.
 
 ### 2. Frontend (Firebase App Hosting)
 
-1. **Install Firebase CLI & login:**
+1. **Install Firebase CLI & link project:**
    ```bash
    npm install -g firebase-tools
    firebase login
+   cd frontend
+   firebase use anveshaka-app-261211
    ```
 
-2. **Configure `BACKEND_URL` & Secret Manager `BACKEND_API_KEY` in `frontend/apphosting.yaml`:**
+2. **Grant App Hosting Secret Manager access & review `frontend/apphosting.yaml`:**
+   ```bash
+   firebase apphosting:secrets:grantaccess BACKEND_API_KEY --project=anveshaka-app-261211 --location=us-central1 --backend=anveshaka-frontend
+   ```
    ```yaml
+   runConfig:
+     minInstances: 0
+     maxInstances: 1
+     concurrency: 80
+     cpu: 1
+     memoryMiB: 512
+
    env:
      - variable: BACKEND_URL
-       value: https://anveshaka-backend-xxxxxx.us-central1.run.app
+       value: https://anveshaka-backend-1037044579329.us-central1.run.app
        availability:
          - RUNTIME
      - variable: BACKEND_API_KEY
@@ -300,8 +321,7 @@ The backend `Dockerfile` installs frozen production dependencies from `uv.lock` 
 
 3. **Deploy frontend:**
    ```bash
-   cd frontend
-   firebase deploy
+   firebase deploy --only apphosting --project=anveshaka-app-261211
    ```
 
 ## Tech Stack

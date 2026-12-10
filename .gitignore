@@ -11,6 +11,10 @@ __pycache__/
 test_direct.py
 test_stream.py
 .gemini/
+graphify-out/cache/
+graphify-out/.graphify_*
+graphify-out/cost.json
+graphify-out/manifest.json
 personal_run/
 search_local.py
 node_modules/

@@ -27,9 +27,12 @@ test_stream.py
 search_local.py
 personal_run/
 
-# IDE / OS
+# IDE / OS / Audit & Graph caches
 .gemini/
 .vscode/
+graphify-out/
+project_audit/
+docs/
 *.ipynb
 .DS_Store
 Thumbs.db

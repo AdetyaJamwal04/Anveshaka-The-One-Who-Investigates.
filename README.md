@@ -216,8 +216,6 @@ Anveshaka/
 │   └── package.json
 ├── Dockerfile                        # Non-root Python 3.13 container (uv.lock frozen, port 8080)
 ├── uv.lock                           # Locked Python dependencies tracked for Cloud Build
-├── docs/superpowers/                 # Implementation specs & plans
-├── project_audit/                    # Codebase audit reports & remediation ledgers
 ├── examples/
 │   └── sample_report_creatine_supplementation.md
 ├── assets/

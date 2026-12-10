@@ -25,7 +25,10 @@ AGENTS.md
 CLAUDE.md
 frontend/.env*
 .agents/
+.agents/skills/
 .claude/
+docs/superpowers/
+project_audit/
 frontend/.agents/
 frontend/.claude/
 frontend/skills-lock.json

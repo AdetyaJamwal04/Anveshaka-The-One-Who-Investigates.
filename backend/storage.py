@@ -12,6 +12,7 @@ from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from weakref import WeakKeyDictionary
 from schemas.schema import ResearchRecord
 
 _VALID_ID_RE = re.compile(r"^[a-zA-Z0-9._-]+$")
@@ -240,11 +241,141 @@ class SQLiteDossierStore:
         return await asyncio.to_thread(_delete)
 
 
-_STORE_INSTANCE: Optional[SQLiteDossierStore] = None
+class FirestoreDossierStore:
+    """
+    Cloud Firestore-backed persistence store for stateless Cloud Run deployments.
+    Shares the exact async contract of SQLiteDossierStore without local disk state.
+    """
+
+    def __init__(
+        self,
+        collection_name: Optional[str] = None,
+        client: Optional[Any] = None,
+    ):
+        self.collection_name = (
+            collection_name or os.getenv("FIRESTORE_COLLECTION") or "dossiers"
+        ).strip() or "dossiers"
+        self.database = (os.getenv("FIRESTORE_DATABASE") or "").strip() or None
+        self._injected_client = client
+        self._clients: WeakKeyDictionary[asyncio.AbstractEventLoop, Any] = WeakKeyDictionary()
+
+    def _get_client(self) -> Any:
+        if self._injected_client is not None:
+            return self._injected_client
+        loop = asyncio.get_running_loop()
+        client = self._clients.get(loop)
+        if client is None:
+            from google.cloud import firestore
+
+            kwargs: Dict[str, Any] = {}
+            if self.database:
+                kwargs["database"] = self.database
+            client = firestore.AsyncClient(**kwargs)
+            self._clients[loop] = client
+        return client
+
+    def _collection(self) -> Any:
+        return self._get_client().collection(self.collection_name)
+
+    @staticmethod
+    def _doc_to_record(doc_id: str, data: Dict[str, Any]) -> ResearchRecord:
+        entities_raw = data.get("entities")
+        sub_qs_raw = data.get("sub_questions")
+        return ResearchRecord(
+            id=str(data.get("id") or doc_id),
+            query=str(data.get("query") or doc_id),
+            report_markdown=str(data.get("report_markdown") or ""),
+            intent=str(data.get("intent") or "research"),
+            architecture=str(data.get("architecture") or "multi_question"),
+            scope=str(data.get("scope") or "moderate"),
+            entities=list(entities_raw) if isinstance(entities_raw, list) else [],
+            sub_questions=list(sub_qs_raw) if isinstance(sub_qs_raw, list) else [],
+            sources_count=int(data.get("sources_count") or 0),
+            claims_count=int(data.get("claims_count") or 0),
+            rounds_executed=int(data.get("rounds_executed") or 1),
+            created_at=str(data.get("created_at") or datetime.now().isoformat()),
+            read_time_minutes=int(data.get("read_time_minutes") or 1),
+        )
+
+    async def save_dossier(self, record: ResearchRecord) -> str:
+        clean_id = validate_dossier_id(record.id)
+        payload = record.model_dump()
+        payload["id"] = clean_id
+        await self._collection().document(clean_id).set(payload)
+        return clean_id
+
+    async def get_dossier(self, dossier_id: str) -> Optional[ResearchRecord]:
+        clean_id = validate_dossier_id(dossier_id)
+        snap = await self._collection().document(clean_id).get()
+        if not snap.exists:
+            return None
+        data = snap.to_dict() or {}
+        return self._doc_to_record(clean_id, data)
+
+    async def list_dossiers(self, limit: int = 50) -> List[ResearchRecord]:
+        from google.cloud import firestore
+
+        query = (
+            self._collection()
+            .order_by("created_at", direction=firestore.Query.DESCENDING)
+            .limit(limit)
+        )
+        records: List[ResearchRecord] = []
+        async for snap in query.stream():
+            data = snap.to_dict() or {}
+            records.append(self._doc_to_record(snap.id, data))
+        return records
+
+    async def list_dossier_summaries(self, limit: int = 100) -> List[Dict[str, Any]]:
+        from google.cloud import firestore
+
+        query = (
+            self._collection()
+            .order_by("created_at", direction=firestore.Query.DESCENDING)
+            .limit(limit)
+        )
+        summaries: List[Dict[str, Any]] = []
+        async for snap in query.stream():
+            data = snap.to_dict() or {}
+            markdown = str(data.get("report_markdown") or "")
+            summaries.append(
+                {
+                    "id": str(data.get("id") or snap.id),
+                    "query": str(data.get("query") or snap.id),
+                    "intent": str(data.get("intent") or "research"),
+                    "sources_count": int(data.get("sources_count") or 0),
+                    "claims_count": int(data.get("claims_count") or 0),
+                    "created_at": str(data.get("created_at") or datetime.now().isoformat()),
+                    "read_time_minutes": int(data.get("read_time_minutes") or 1),
+                    "size_bytes": len(markdown.encode("utf-8")),
+                }
+            )
+        return summaries
+
+    async def delete_dossier(self, dossier_id: str) -> bool:
+        clean_id = validate_dossier_id(dossier_id)
+        doc_ref = self._collection().document(clean_id)
+        snap = await doc_ref.get()
+        if not snap.exists:
+            return False
+        await doc_ref.delete()
+        return True
 
 
-def get_dossier_store() -> SQLiteDossierStore:
-    global _STORE_INSTANCE
-    if _STORE_INSTANCE is None:
-        _STORE_INSTANCE = SQLiteDossierStore()
+DossierStore = SQLiteDossierStore | FirestoreDossierStore
+
+_STORE_INSTANCE: Optional[DossierStore] = None
+_STORE_MODE: Optional[str] = None
+
+
+def get_dossier_store() -> DossierStore:
+    global _STORE_INSTANCE, _STORE_MODE
+    mode = (os.getenv("DOSSIER_STORE") or "").strip().lower()
+    if mode not in ("firestore", "sqlite"):
+        mode = "sqlite"
+    if _STORE_INSTANCE is None or _STORE_MODE != mode:
+        _STORE_INSTANCE = (
+            FirestoreDossierStore() if mode == "firestore" else SQLiteDossierStore()
+        )
+        _STORE_MODE = mode
     return _STORE_INSTANCE

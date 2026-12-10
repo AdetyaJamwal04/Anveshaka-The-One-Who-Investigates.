@@ -17,6 +17,7 @@ dependencies = [
     "tavily-python>=0.7.26",
     "fastapi>=0.115.0",
     "uvicorn>=0.30.0",
+    "google-cloud-firestore>=2.16.0",
 ]
 
 [dependency-groups]

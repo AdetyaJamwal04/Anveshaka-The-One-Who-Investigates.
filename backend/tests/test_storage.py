@@ -3,7 +3,8 @@ import shutil
 import sqlite3
 import tempfile
 import pytest
-from storage import SQLiteDossierStore, validate_dossier_id, safe_resolve_under
+import storage
+from storage import SQLiteDossierStore, get_dossier_store, validate_dossier_id, safe_resolve_under
 from schemas.schema import ResearchRecord
 
 
@@ -149,3 +150,129 @@ async def test_list_dossier_summaries_and_null_guards(temp_store):
     assert summaries[0]["id"] == "null_row"
     assert summaries[0]["size_bytes"] == len("Hello 🌍".encode("utf-8"))
     assert "report_markdown" not in summaries[0]
+
+
+class _FakeSnapshot:
+    def __init__(self, doc_id: str, data: dict | None):
+        self.id = doc_id
+        self._data = data
+        self.exists = data is not None
+
+    def to_dict(self):
+        return dict(self._data) if self._data is not None else None
+
+
+class _FakeQuery:
+    def __init__(self, docs: dict[str, dict], limit_n: int | None = None):
+        self._docs = docs
+        self._limit = limit_n
+
+    def order_by(self, field: str, direction: str = "DESCENDING"):
+        return self
+
+    def limit(self, n: int):
+        return _FakeQuery(self._docs, n)
+
+    async def stream(self):
+        ordered = sorted(
+            self._docs.items(),
+            key=lambda kv: kv[1].get("created_at", ""),
+            reverse=True,
+        )
+        if self._limit is not None:
+            ordered = ordered[: self._limit]
+        for doc_id, payload in ordered:
+            yield _FakeSnapshot(doc_id, payload)
+
+
+class _FakeDocRef:
+    def __init__(self, docs: dict[str, dict], doc_id: str):
+        self._docs = docs
+        self._doc_id = doc_id
+
+    async def set(self, payload: dict):
+        self._docs[self._doc_id] = dict(payload)
+
+    async def get(self):
+        return _FakeSnapshot(self._doc_id, self._docs.get(self._doc_id))
+
+    async def delete(self):
+        self._docs.pop(self._doc_id, None)
+
+
+class _FakeCollection(_FakeQuery):
+    def document(self, doc_id: str):
+        return _FakeDocRef(self._docs, doc_id)
+
+
+class _FakeFirestoreClient:
+    def __init__(self):
+        self.collections: dict[str, dict[str, dict]] = {}
+
+    def collection(self, name: str):
+        bucket = self.collections.setdefault(name, {})
+        return _FakeCollection(bucket)
+
+
+@pytest.mark.anyio
+async def test_firestore_dossier_store_crud_summaries_and_traversal():
+    from storage import FirestoreDossierStore
+
+    fake_client = _FakeFirestoreClient()
+    store = FirestoreDossierStore(collection_name="dossiers_test", client=fake_client)
+
+    rec1 = ResearchRecord(
+        id="topic_alpha",
+        query="Alpha query",
+        report_markdown="# Alpha\nHello 🌍",
+        sources_count=3,
+        claims_count=5,
+        created_at="2026-12-10T10:00:00Z",
+        read_time_minutes=2,
+    )
+    rec2 = ResearchRecord(
+        id="topic_beta",
+        query="Beta query",
+        report_markdown="# Beta body",
+        created_at="2026-12-11T10:00:00Z",
+    )
+
+    assert await store.save_dossier(rec1) == "topic_alpha"
+    assert await store.save_dossier(rec2) == "topic_beta"
+
+    fetched = await store.get_dossier("topic_alpha.md")
+    assert fetched is not None
+    assert fetched.query == "Alpha query"
+    assert await store.get_dossier("nonexistent") is None
+
+    listed = await store.list_dossiers()
+    assert [r.id for r in listed] == ["topic_beta", "topic_alpha"]
+
+    summaries = await store.list_dossier_summaries()
+    assert [s["id"] for s in summaries] == ["topic_beta", "topic_alpha"]
+    assert summaries[1]["size_bytes"] == len("# Alpha\nHello 🌍".encode("utf-8"))
+    assert "report_markdown" not in summaries[0]
+
+    assert await store.delete_dossier("topic_alpha") is True
+    assert await store.delete_dossier("topic_alpha") is False
+
+    with pytest.raises(ValueError):
+        await store.get_dossier("../README.md")
+    with pytest.raises(ValueError):
+        await store.delete_dossier("..\\README.md")
+
+
+def test_get_dossier_store_selects_firestore_or_sqlite(monkeypatch, tmp_path):
+    monkeypatch.setattr(storage, "_STORE_INSTANCE", None)
+    monkeypatch.setattr(storage, "_STORE_MODE", None)
+    monkeypatch.setenv("DOSSIER_STORE", "sqlite")
+    monkeypatch.setenv("DOSSIER_DB_PATH", str(tmp_path / "local.db"))
+    assert isinstance(get_dossier_store(), SQLiteDossierStore)
+
+    from storage import FirestoreDossierStore
+
+    monkeypatch.setenv("DOSSIER_STORE", "firestore")
+    store = get_dossier_store()
+    assert isinstance(store, FirestoreDossierStore)
+    monkeypatch.setattr(storage, "_STORE_INSTANCE", None)
+    monkeypatch.setattr(storage, "_STORE_MODE", None)

@@ -8,16 +8,12 @@ runConfig:
   memoryMiB: 512
 
 # Server-side runtime environment variables and Secret Manager bindings.
-# Grant access to secrets after creating them in Cloud Secret Manager:
-#   firebase apphosting:secrets:set BACKEND_API_KEY
-#
-#   - variable: BACKEND_API_KEY
-#     secret: BACKEND_API_KEY
-#     availability:
-#       - RUNTIME
-
 env:
   - variable: BACKEND_URL
-    value: https://REPLACE-WITH-CLOUD-RUN-URL.run.app
+    value: https://anveshaka-backend-1037044579329.us-central1.run.app
+    availability:
+      - RUNTIME
+  - variable: BACKEND_API_KEY
+    secret: BACKEND_API_KEY
     availability:
       - RUNTIME

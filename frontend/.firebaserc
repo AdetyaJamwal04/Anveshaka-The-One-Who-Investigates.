@@ -1,3 +1,5 @@
 {
-  "projects": {}
+  "projects": {
+    "default": "anveshaka-app-261211"
+  }
 }
